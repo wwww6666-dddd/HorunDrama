@@ -155,6 +155,7 @@ export function App(): JSX.Element {
       <>
         <div className="backdrop" />
         <Play route={playRoute} />
+        {detailId !== null && <DetailDrawer seriesId={detailId} />}
         <RewardDialog />
         <ShareDialog />
         <UpdateCard />

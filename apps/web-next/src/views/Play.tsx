@@ -11,7 +11,7 @@ import { DramaPlayer } from '../ui/DramaPlayer.tsx';
 import { useDanmaku } from '../hooks/useDanmaku.ts';
 import { readDanmakuPrefs, writeDanmakuPrefs, type DanmakuPrefs } from '../settings/danmaku.ts';
 import { readPlaybackRate, writePlaybackRate } from '../settings/playback.ts';
-import { IconBack, IconDownload } from '../ui/icons.tsx';
+import { IconBack, IconDownload, IconInfo } from '../ui/icons.tsx';
 
 interface PlayPrefs {
   autoPlayNext: boolean;
@@ -112,6 +112,7 @@ export function Play({ route }: { route: PlayRoute }): JSX.Element {
   const account = useApp((s) => s.account);
   /** 分享续播弹窗（复制本集链接 / 粘贴别人分享的红果链接） */
   const openShare = useApp((s) => s.openShare);
+  const openDetail = useApp((s) => s.openDetail);
   const [note, setNote] = useState('');
   const [introOpen, setIntroOpen] = useState(false);
   const [episodesOpen, setEpisodesOpen] = useState(false);
@@ -611,6 +612,12 @@ export function Play({ route }: { route: PlayRoute }): JSX.Element {
     } catch (err) {
       flash(`下载失败：${(err as Error).message}`);
     }
+  };
+
+  /** 打开本剧详情：先暂停当前画面，避免抽屉盖上来时视频还在后台播。 */
+  const openSeriesDetail = (): void => {
+    playerRef.current?.pause();
+    openDetail(route.seriesId);
   };
 
   /** 弹幕外观偏好：写 localStorage 并同步当前页面（播放器设置面板用）。 */
@@ -1114,6 +1121,10 @@ export function Play({ route }: { route: PlayRoute }): JSX.Element {
         <button className="play__rail-btn" onClick={() => void downloadCurrent()} title="下载本集">
           <IconDownload size={20} />
           <em>下载</em>
+        </button>
+        <button className="play__rail-btn" onClick={openSeriesDetail} title="查看本剧详情">
+          <IconInfo size={20} />
+          <em>详情</em>
         </button>
       </div>
 

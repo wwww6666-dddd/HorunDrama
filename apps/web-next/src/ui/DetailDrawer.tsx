@@ -109,6 +109,8 @@ function DetailBody({ detail }: { detail: SeriesDetail }): JSX.Element {
   const [dlNote, setDlNote] = useState('');
   const [actNote, setActNote] = useState('');
   const [showAllEpisodes, setShowAllEpisodes] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedEpisodes, setSelectedEpisodes] = useState<Set<string>>(() => new Set());
   const shownEpisodes = showAllEpisodes ? episodes : episodes.slice(0, 120);
   const cover = drama.cover !== '' ? `/api/img?url=${encodeURIComponent(drama.cover)}` : `/api/poster/${drama.seriesId}`;
 
@@ -134,6 +136,53 @@ function DetailBody({ detail }: { detail: SeriesDetail }): JSX.Element {
       setDownloading(false);
     }
   };
+
+  /** 多选下载：只提交选中且可播放的分集。 */
+  const downloadSelected = async (): Promise<void> => {
+    const picked = episodes.filter((ep) => ep.playable && selectedEpisodes.has(ep.episodeId));
+    if (picked.length === 0) {
+      setDlNote('先选几集再下载');
+      return;
+    }
+    setDownloading(true);
+    try {
+      const res = await api.addDownloads({
+        seriesId: drama.seriesId,
+        seriesTitle: drama.title,
+        cover: drama.cover,
+        episodes: picked.map((ep) => ({ episodeId: ep.episodeId, no: ep.no })),
+      });
+      setDlNote(res.queued > 0 ? `已加入下载队列：${res.queued} 集` : '这些分集已经在队列里了');
+      setSelectedEpisodes(new Set());
+      setSelectMode(false);
+    } catch (err) {
+      setDlNote(`下载失败：${(err as Error).message}`);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const toggleSelectMode = (): void => {
+    if (selectMode) {
+      setSelectedEpisodes(new Set());
+      setSelectMode(false);
+    } else {
+      setSelectMode(true);
+    }
+  };
+
+  const toggleEpisode = (episodeId: string): void => {
+    setSelectedEpisodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(episodeId)) next.delete(episodeId);
+      else next.add(episodeId);
+      return next;
+    });
+  };
+
+  const playableEpisodes = episodes.filter((ep) => ep.playable);
+  const allPlayableSelected =
+    playableEpisodes.length > 0 && playableEpisodes.every((ep) => selectedEpisodes.has(ep.episodeId));
 
   return (
     <div className="detail-body">
@@ -222,6 +271,12 @@ function DetailBody({ detail }: { detail: SeriesDetail }): JSX.Element {
             <button className="btn" disabled={downloading} onClick={() => void downloadAll()}>
               {downloading ? '加入中…' : '下载本剧'}
             </button>
+            <button
+              className={`btn${selectMode ? ' btn--primary' : ' btn--ghost'}`}
+              onClick={toggleSelectMode}
+            >
+              {selectMode ? '退出多选' : '多选下载'}
+            </button>
             {dlNote !== '' && (
               <button className="btn btn--ghost" onClick={() => setView('downloads')}>
                 查看下载
@@ -250,14 +305,49 @@ function DetailBody({ detail }: { detail: SeriesDetail }): JSX.Element {
         <h3 className="detail-section__title">
           选集 <span className="detail-count">{episodes.length} 集</span>
         </h3>
-        <div className="ep-grid">
+        {selectMode && (
+          <div className="detail-selectbar">
+            <span className="detail-selectbar__count">已选 {selectedEpisodes.size} 集</span>
+            <button
+              className="btn btn--ghost btn--sm"
+              disabled={playableEpisodes.length === 0 || downloading}
+              onClick={() => {
+                if (allPlayableSelected) setSelectedEpisodes(new Set());
+                else setSelectedEpisodes(new Set(playableEpisodes.map((ep) => ep.episodeId)));
+              }}
+            >
+              {allPlayableSelected ? '取消全选' : `全选可下载 (${playableEpisodes.length})`}
+            </button>
+            <button
+              className="btn btn--ghost btn--sm"
+              disabled={selectedEpisodes.size === 0 || downloading}
+              onClick={() => setSelectedEpisodes(new Set())}
+            >
+              清空
+            </button>
+            <button
+              className="btn btn--primary btn--sm"
+              disabled={selectedEpisodes.size === 0 || downloading}
+              onClick={() => void downloadSelected()}
+            >
+              {downloading ? '加入中…' : `下载选中 (${selectedEpisodes.size})`}
+            </button>
+          </div>
+        )}
+        <div className="ep-grid" data-select-mode={selectMode}>
           {shownEpisodes.map((ep) => (
             <button
               key={ep.episodeId}
               className="ep-btn"
               disabled={!ep.playable}
-              title={`播放第 ${ep.no} 集`}
+              data-selected={selectedEpisodes.has(ep.episodeId)}
+              aria-pressed={selectMode ? selectedEpisodes.has(ep.episodeId) : undefined}
+              title={selectMode ? `选择第 ${ep.no} 集下载` : `播放第 ${ep.no} 集`}
               onClick={() => {
+                if (selectMode) {
+                  toggleEpisode(ep.episodeId);
+                  return;
+                }
                 location.hash = playHash(drama.seriesId, ep.episodeId, ep.no);
               }}
             >
@@ -270,7 +360,9 @@ function DetailBody({ detail }: { detail: SeriesDetail }): JSX.Element {
             展开全部 {episodes.length} 集
           </button>
         )}
-        <p className="detail-hint">点集数开始播放；首次播放会做一次解密转码，之后同一集秒开</p>
+        <p className="detail-hint">
+          {selectMode ? '点集数加入或移出下载选择，选好后点「下载选中」' : '点集数开始播放；首次播放会做一次解密转码，之后同一集秒开'}
+        </p>
       </section>
 
       {recommendations.length > 0 && (

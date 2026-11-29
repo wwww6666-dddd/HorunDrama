@@ -6,6 +6,7 @@ import { StateBlock } from '../ui/StateBlock.tsx';
 import { playHash } from '../routes.ts';
 
 type Filter = 'all' | 'active' | 'done';
+type BulkAction = 'pause' | 'resume' | 'retry' | 'remove';
 
 const STATUS_TEXT: Record<DownloadItem['status'], string> = {
   queued: '排队中',
@@ -24,12 +25,23 @@ function fmtBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+function isRunning(item: DownloadItem): boolean {
+  return item.status === 'queued' || item.status === 'working';
+}
+
+function isResumable(item: DownloadItem): boolean {
+  return item.status === 'paused' || item.status === 'canceled' || item.status === 'failed';
+}
+
 export function Downloads(): JSX.Element {
   const [data, setData] = useState<DownloadsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [busyId, setBusyId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [concurrency, setConcurrency] = useState(2);
 
   useEffect(() => {
@@ -72,12 +84,40 @@ export function Downloads(): JSX.Element {
     return () => window.clearInterval(timer);
   }, [activeCount, refresh]);
 
+  // 数据刷新后把已经不存在的 id 从选择集里清掉，避免批量操作打到空气。
+  useEffect(() => {
+    const ids = new Set((data?.items ?? []).map((i) => i.id));
+    setSelected((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (ids.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [data]);
+
+  // 换筛选时清空选择，避免“看不见的任务被批量删除”。
+  useEffect(() => {
+    setSelected(new Set());
+  }, [filter]);
+
   const items = useMemo(() => {
     const list = data?.items ?? [];
-    if (filter === 'active') return list.filter((i) => i.status === 'queued' || i.status === 'working' || i.status === 'paused');
+    if (filter === 'active') return list.filter((i) => isRunning(i) || i.status === 'paused');
     if (filter === 'done') return list.filter((i) => i.status === 'ready');
     return list;
   }, [data, filter]);
+
+  const activeItems = useMemo(() => (data?.items ?? []).filter(isRunning), [data]);
+  const resumableItems = useMemo(() => (data?.items ?? []).filter(isResumable), [data]);
+  const selectedItems = useMemo(() => (data?.items ?? []).filter((i) => selected.has(i.id)), [data, selected]);
+  const selectedRunning = selectedItems.filter(isRunning);
+  const selectedResumable = selectedItems.filter(isResumable);
+  const selectedFailed = selectedItems.filter((i) => i.status === 'failed');
+  const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
+  const rowBusy = busyId !== '' || bulkBusy !== '';
 
   const act = async (action: 'pause' | 'resume' | 'retry' | 'cancel' | 'remove' | 'reveal', item: DownloadItem): Promise<void> => {
     if (action === 'remove' && !window.confirm(`删除「${item.seriesTitle} 第${item.episodeNo}集」并删除本地文件？`)) return;
@@ -90,6 +130,42 @@ export function Downloads(): JSX.Element {
     } finally {
       setBusyId('');
     }
+  };
+
+  const bulkAct = async (action: BulkAction, targets: DownloadItem[], label: string): Promise<void> => {
+    if (targets.length === 0) return;
+    if (action === 'remove') {
+      const scope = label.startsWith('全部') ? '删除全部' : '删除选中的';
+      if (!window.confirm(`${scope} ${targets.length} 个任务并删除本地文件？此操作不可撤销。`)) return;
+    }
+    setBulkBusy(label);
+    setError(null);
+    let failed = 0;
+    for (const item of targets) {
+      try {
+        await api.downloadAction(action, item.id);
+      } catch {
+        failed += 1;
+      }
+    }
+    await refresh();
+    setSelected(new Set());
+    setBulkBusy('');
+    if (failed > 0) setError(`${label}完成，但有 ${failed} 个任务失败，请重试`);
+  };
+
+  const toggleSelected = (id: string): void => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectMode = (): void => {
+    if (selectMode) setSelected(new Set());
+    setSelectMode(!selectMode);
   };
 
   return (
@@ -141,6 +217,104 @@ export function Downloads(): JSX.Element {
         </p>
       </div>
 
+      <div className="dl-bulkbar" aria-label="批量操作">
+        <div className="dl-bulkbar__group">
+          <label className="dl-select-toggle">
+            <input type="checkbox" checked={selectMode} onChange={toggleSelectMode} />
+            多选
+          </label>
+          {selectMode && (
+            <>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={items.length === 0 || rowBusy}
+                onClick={() => {
+                  setSelected((prev) => {
+                    const next = new Set(prev);
+                    if (allSelected) {
+                      for (const item of items) next.delete(item.id);
+                    } else {
+                      for (const item of items) next.add(item.id);
+                    }
+                    return next;
+                  });
+                }}
+              >
+                {allSelected ? '取消全选' : '全选当前'}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={selected.size === 0 || rowBusy}
+                onClick={() => setSelected(new Set())}
+              >
+                清空选择
+              </button>
+              <span className="dl-selected-count">已选 {selected.size} 个</span>
+            </>
+          )}
+        </div>
+
+        <div className="dl-bulkbar__group">
+          {selectMode ? (
+            <>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={selectedRunning.length === 0 || rowBusy}
+                onClick={() => void bulkAct('pause', selectedRunning, '暂停选中')}
+              >
+                暂停选中{selectedRunning.length > 0 ? ` (${selectedRunning.length})` : ''}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={selectedResumable.length === 0 || rowBusy}
+                onClick={() => void bulkAct('resume', selectedResumable, '继续选中')}
+              >
+                继续选中{selectedResumable.length > 0 ? ` (${selectedResumable.length})` : ''}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={selectedFailed.length === 0 || rowBusy}
+                onClick={() => void bulkAct('retry', selectedFailed, '重试选中')}
+              >
+                重试选中{selectedFailed.length > 0 ? ` (${selectedFailed.length})` : ''}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm dl-danger"
+                disabled={selectedItems.length === 0 || rowBusy}
+                onClick={() => void bulkAct('remove', selectedItems, '删除选中')}
+              >
+                删除选中{selectedItems.length > 0 ? ` (${selectedItems.length})` : ''}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={activeItems.length === 0 || rowBusy}
+                onClick={() => void bulkAct('pause', activeItems, '全部暂停')}
+              >
+                全部暂停{activeItems.length > 0 ? ` (${activeItems.length})` : ''}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={resumableItems.length === 0 || rowBusy}
+                onClick={() => void bulkAct('resume', resumableItems, '全部继续')}
+              >
+                全部继续{resumableItems.length > 0 ? ` (${resumableItems.length})` : ''}
+              </button>
+              <button
+                className="btn btn--ghost btn--sm dl-danger"
+                disabled={(data?.items.length ?? 0) === 0 || rowBusy}
+                onClick={() => void bulkAct('remove', data?.items ?? [], '全部删除')}
+              >
+                全部删除{(data?.items.length ?? 0) > 0 ? ` (${data?.items.length})` : ''}
+              </button>
+            </>
+          )}
+          {bulkBusy !== '' && <span className="dl-bulk-note">{bulkBusy}中…</span>}
+        </div>
+      </div>
+
       <StateBlock
         loading={loading}
         error={error}
@@ -154,9 +328,30 @@ export function Downloads(): JSX.Element {
             {items.map((item) => {
               const cover = item.cover !== '' ? `/api/img?url=${encodeURIComponent(item.cover)}` : '';
               const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
-              const busy = busyId === item.id;
+              const busy = rowBusy || busyId === item.id;
               return (
-                <article className="dl-row" key={item.id} data-status={item.status}>
+                <article
+                  className="dl-row"
+                  key={item.id}
+                  data-status={item.status}
+                  data-selectable={selectMode}
+                  data-selected={selected.has(item.id)}
+                  onClick={(event) => {
+                    if (!selectMode) return;
+                    if ((event.target as HTMLElement).closest('button, input')) return;
+                    toggleSelected(item.id);
+                  }}
+                >
+                  {selectMode && (
+                    <label className="dl-selectbox" onClick={(event) => event.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(item.id)}
+                        onChange={() => toggleSelected(item.id)}
+                        aria-label={`选择 ${item.seriesTitle} 第 ${item.episodeNo} 集`}
+                      />
+                    </label>
+                  )}
                   <div className="dl-row__cover">{cover !== '' && <img src={cover} alt="" loading="lazy" />}</div>
                   <div className="dl-row__main">
                     <p className="dl-row__title">{item.seriesTitle}</p>

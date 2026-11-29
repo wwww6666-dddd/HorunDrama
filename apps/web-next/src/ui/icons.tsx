@@ -76,6 +76,14 @@ export const IconDownload = (p: IconProps): JSX.Element => (
   </Svg>
 );
 
+export const IconInfo = (p: IconProps): JSX.Element => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.6v.2" />
+    <path d="M12 11v5.4" />
+  </Svg>
+);
+
 export const IconSpark = (p: IconProps): JSX.Element => (
   <Svg {...p}>
     <path d="M12 3.5l1.8 4.9 4.9 1.8-4.9 1.8-1.8 4.9-1.8-4.9-4.9-1.8 4.9-1.8z" />
