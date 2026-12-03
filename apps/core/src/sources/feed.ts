@@ -11,9 +11,12 @@
  */
 import { getClient, toDrama, withRetry } from './client.ts';
 import { TtlCache } from '../util/cache.ts';
+import { createLogger } from '../util/log.ts';
 import { listFollows } from '../store/progress.ts';
 import type { Drama } from '../types.ts';
 import type { SeriesSummary } from 'openhongguo';
+
+const log = createLogger('feed');
 
 export type FeedTab = 'recommend' | 'follow' | 'live' | 'anime';
 
@@ -37,7 +40,11 @@ const cache = new TtlCache<FeedPage>(64, 60_000);
 async function enrich(items: SeriesSummary[]): Promise<FeedItem[]> {
   const client = await getClient();
   const ids = items.map((item) => item.id).slice(0, 30);
-  const details = await withRetry('推荐流详情', () => client.getSeriesBatch(ids)).catch(() => []);
+  const details = await withRetry('推荐流详情', () => client.getSeriesBatch(ids)).catch((err: unknown) => {
+    log.warn(`推荐流详情失败（${ids.length} 部）：${(err as Error).message}`);
+    return [];
+  });
+  log.debug(`推荐流详情返回 ${details.length}/${ids.length} 部`);
   const firstEpisode = new Map<string, { episodeId: string; no: number; digg: number; comment: number }>();
   /** 详情里的 Series 比列表 summary 多 heat / play_count / tags，合并后再进卡片。 */
   const fullSeries = new Map<string, SeriesSummary>();
@@ -65,6 +72,7 @@ async function enrich(items: SeriesSummary[]): Promise<FeedItem[]> {
       commentCount: first.comment,
     });
   }
+  log.debug(`推荐流组装 ${out.length}/${items.length} 部`);
   return out;
 }
 

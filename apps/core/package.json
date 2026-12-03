@@ -1,7 +1,7 @@
 {
   "name": "@horun/core",
   "private": true,
-  "version": "2.4.0",
+  "version": "2.4.1",
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "openhongguo": "^0.3.0"
+    "openhongguo": "^0.4.1"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

@@ -104,3 +104,14 @@ test('play page has a detail button that pauses before opening the drawer', () =
   assert.match(app, /<Play route=\{playRoute\} \/>\s*\{detailId !== null && <DetailDrawer seriesId=\{detailId\} \/>\}/);
 });
 
+test('recommend feed upgrades openhongguo and keeps batch detail diagnostics', () => {
+  const corePkg = JSON.parse(fs.readFileSync(path.join(srcRoot, '../../core/package.json'), 'utf8'));
+  const vendorPkg = JSON.parse(fs.readFileSync(path.join(srcRoot, '../../desktop/vendor/openhongguo/package.json'), 'utf8'));
+  assert.equal(corePkg.dependencies.openhongguo, '^0.4.1');
+  assert.equal(vendorPkg.version, '0.4.1');
+  const feed = fs.readFileSync(path.join(srcRoot, '../../core/src/sources/feed.ts'), 'utf8');
+  assert.match(feed, /client\.getSeriesBatch\(ids\)/);
+  assert.ok(feed.includes('推荐流详情返回'));
+  assert.ok(feed.includes('推荐流组装'));
+});
+
