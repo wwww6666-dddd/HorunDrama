@@ -8,6 +8,22 @@ import { playHash } from '../routes.ts';
 type Filter = 'all' | 'active' | 'done';
 type BulkAction = 'pause' | 'resume' | 'retry' | 'remove';
 
+interface DownloadSeason {
+  key: string;
+  label: string;
+  order: number;
+  items: DownloadItem[];
+}
+
+interface DownloadGroup {
+  key: string;
+  title: string;
+  cover: string;
+  items: DownloadItem[];
+  seasons: DownloadSeason[];
+  newest: number;
+}
+
 const STATUS_TEXT: Record<DownloadItem['status'], string> = {
   queued: '排队中',
   working: '下载中',
@@ -33,6 +49,67 @@ function isResumable(item: DownloadItem): boolean {
   return item.status === 'paused' || item.status === 'canceled' || item.status === 'failed';
 }
 
+function groupStatus(items: DownloadItem[]): DownloadItem['status'] {
+  if (items.some((item) => item.status === 'working' || item.status === 'queued')) return 'working';
+  if (items.some((item) => item.status === 'failed')) return 'failed';
+  if (items.some((item) => item.status === 'paused')) return 'paused';
+  if (items.some((item) => item.status === 'canceled')) return 'canceled';
+  return 'ready';
+}
+
+function groupProgress(items: DownloadItem[]): number {
+  if (items.length === 0) return 0;
+  const total = items.reduce((sum, item) => sum + (item.status === 'ready' ? 1 : Math.max(0, item.progress)), 0);
+  return Math.min(1, total / items.length);
+}
+
+function buildGroups(items: DownloadItem[]): DownloadGroup[] {
+  const map = new Map<string, DownloadGroup>();
+  for (const item of items) {
+    const key = item.groupKey !== '' ? item.groupKey : item.seriesTitle;
+    let group = map.get(key);
+    if (group === undefined) {
+      group = {
+        key,
+        title: item.groupTitle !== '' ? item.groupTitle : item.seriesTitle,
+        cover: item.cover,
+        items: [],
+        seasons: [],
+        newest: 0,
+      };
+      map.set(key, group);
+    }
+    group.items.push(item);
+    group.newest = Math.max(group.newest, item.createdAt);
+    if (group.cover === '' && item.cover !== '') group.cover = item.cover;
+    const seasonKey = `${key}:${item.seasonNumber}:${item.seasonLabel}`;
+    let season = group.seasons.find((entry) => entry.key === seasonKey);
+    if (season === undefined) {
+      season = {
+        key: seasonKey,
+        label: item.seasonLabel,
+        order: item.seasonNumber,
+        items: [],
+      };
+      group.seasons.push(season);
+    }
+    season.items.push(item);
+  }
+  const groups = Array.from(map.values());
+  for (const group of groups) {
+    group.seasons.sort((a, b) => a.order - b.order);
+    for (const season of group.seasons) {
+      season.items.sort((a, b) => a.episodeNo - b.episodeNo || a.createdAt - b.createdAt);
+    }
+    group.items.sort((a, b) => a.episodeNo - b.episodeNo || a.createdAt - b.createdAt);
+    // 用季号最小的那条标题做剧卡标题，避免后加入的季把标题标点带跑。
+    const first = group.seasons[0]?.items[0];
+    if (first !== undefined) group.title = first.groupTitle !== '' ? first.groupTitle : first.seriesTitle;
+  }
+  groups.sort((a, b) => b.newest - a.newest);
+  return groups;
+}
+
 export function Downloads(): JSX.Element {
   const [data, setData] = useState<DownloadsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,6 +119,7 @@ export function Downloads(): JSX.Element {
   const [bulkBusy, setBulkBusy] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [concurrency, setConcurrency] = useState(2);
 
   useEffect(() => {
@@ -110,6 +188,8 @@ export function Downloads(): JSX.Element {
     return list;
   }, [data, filter]);
 
+  const groups = useMemo(() => buildGroups(items), [items]);
+
   const activeItems = useMemo(() => (data?.items ?? []).filter(isRunning), [data]);
   const resumableItems = useMemo(() => (data?.items ?? []).filter(isResumable), [data]);
   const selectedItems = useMemo(() => (data?.items ?? []).filter((i) => selected.has(i.id)), [data, selected]);
@@ -166,6 +246,107 @@ export function Downloads(): JSX.Element {
   const toggleSelectMode = (): void => {
     if (selectMode) setSelected(new Set());
     setSelectMode(!selectMode);
+  };
+
+  const toggleGroup = (key: string): void => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const renderItem = (item: DownloadItem): JSX.Element => {
+    const cover = item.cover !== '' ? `/api/img?url=${encodeURIComponent(item.cover)}` : '';
+    const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
+    const busy = rowBusy || busyId === item.id;
+    return (
+      <article
+        className="dl-row"
+        key={item.id}
+        data-status={item.status}
+        data-selectable={selectMode}
+        data-selected={selected.has(item.id)}
+        onClick={(event) => {
+          if (!selectMode) return;
+          if ((event.target as HTMLElement).closest('button, input')) return;
+          toggleSelected(item.id);
+        }}
+      >
+        {selectMode && (
+          <label className="dl-selectbox" onClick={(event) => event.stopPropagation()}>
+            <input
+              type="checkbox"
+              checked={selected.has(item.id)}
+              onChange={() => toggleSelected(item.id)}
+              aria-label={`选择 ${item.seriesTitle} 第 ${item.episodeNo} 集`}
+            />
+          </label>
+        )}
+        <div className="dl-row__cover">{cover !== '' && <img src={cover} alt="" loading="lazy" />}</div>
+        <div className="dl-row__main">
+          <p className="dl-row__title">第 {item.episodeNo} 集</p>
+          <p className="dl-row__sub">
+            {item.quality !== '' ? item.quality : '等待取流'}
+            {item.bytes > 0 && ` · ${fmtBytes(item.bytes)}`}
+          </p>
+          <div className="dl-bar" data-state={item.status}>
+            <span style={{ width: `${item.status === 'ready' ? 100 : pct}%` }} />
+          </div>
+          <p className="dl-row__note">
+            <span className="dl-badge" data-status={item.status}>
+              {STATUS_TEXT[item.status]}
+            </span>
+            {item.status === 'failed'
+              ? item.error
+              : item.status === 'ready'
+                ? (item.file !== '' ? item.file : item.message)
+                : item.message}
+          </p>
+        </div>
+        <div className="dl-row__actions">
+          {item.status === 'ready' ? (
+            <>
+              <button
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  location.hash = playHash(item.seriesId, item.episodeId, item.episodeNo);
+                }}
+              >
+                播放
+              </button>
+              <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('reveal', item)}>
+                定位
+              </button>
+            </>
+          ) : null}
+          {(item.status === 'working' || item.status === 'queued') && (
+            <>
+              <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('pause', item)}>
+                暂停
+              </button>
+              <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('cancel', item)}>
+                取消
+              </button>
+            </>
+          )}
+          {(item.status === 'paused' || item.status === 'canceled') && (
+            <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('resume', item)}>
+              继续
+            </button>
+          )}
+          {item.status === 'failed' && (
+            <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('retry', item)}>
+              重试
+            </button>
+          )}
+          <button className="btn btn--ghost btn--sm dl-danger" disabled={busy} onClick={() => void act('remove', item)}>
+            删除
+          </button>
+        </div>
+      </article>
+    );
   };
 
   return (
@@ -324,96 +505,86 @@ export function Downloads(): JSX.Element {
         {items.length === 0 ? (
           <p className="dl-empty-filter">这个筛选下没有任务</p>
         ) : (
-          <div className="dl-list">
-            {items.map((item) => {
-              const cover = item.cover !== '' ? `/api/img?url=${encodeURIComponent(item.cover)}` : '';
-              const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
-              const busy = rowBusy || busyId === item.id;
+          <div className="dl-groups">
+            {groups.map((group) => {
+              const cover = group.cover !== '' ? `/api/img?url=${encodeURIComponent(group.cover)}` : '';
+              const ready = group.items.filter((item) => item.status === 'ready').length;
+              const running = group.items.filter(isRunning).length;
+              const failed = group.items.filter((item) => item.status === 'failed').length;
+              const selectedCount = group.items.filter((item) => selected.has(item.id)).length;
+              const bytes = group.items.reduce((sum, item) => sum + item.bytes, 0);
+              const status = groupStatus(group.items);
+              const progress = Math.round(groupProgress(group.items) * 100);
+              const collapsed = collapsedGroups.has(group.key) && !selectMode;
               return (
                 <article
-                  className="dl-row"
-                  key={item.id}
-                  data-status={item.status}
-                  data-selectable={selectMode}
-                  data-selected={selected.has(item.id)}
-                  onClick={(event) => {
-                    if (!selectMode) return;
-                    if ((event.target as HTMLElement).closest('button, input')) return;
-                    toggleSelected(item.id);
-                  }}
+                  className="dl-group"
+                  key={group.key}
+                  data-status={status}
+                  data-selected={selectedCount > 0}
                 >
-                  {selectMode && (
-                    <label className="dl-selectbox" onClick={(event) => event.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={selected.has(item.id)}
-                        onChange={() => toggleSelected(item.id)}
-                        aria-label={`选择 ${item.seriesTitle} 第 ${item.episodeNo} 集`}
-                      />
-                    </label>
-                  )}
-                  <div className="dl-row__cover">{cover !== '' && <img src={cover} alt="" loading="lazy" />}</div>
-                  <div className="dl-row__main">
-                    <p className="dl-row__title">{item.seriesTitle}</p>
-                    <p className="dl-row__sub">
-                      第 {item.episodeNo} 集
-                      {item.quality !== '' && ` · ${item.quality}`}
-                      {item.bytes > 0 && ` · ${fmtBytes(item.bytes)}`}
-                    </p>
-                    <div className="dl-bar" data-state={item.status}>
-                      <span style={{ width: `${item.status === 'ready' ? 100 : pct}%` }} />
+                  <header
+                    className="dl-group__head"
+                    onClick={() => toggleGroup(group.key)}
+                    aria-expanded={!collapsed}
+                  >
+                    <div className="dl-group__cover">{cover !== '' && <img src={cover} alt="" loading="lazy" />}</div>
+                    <div className="dl-group__main">
+                      <div className="dl-group__titleline">
+                        <p className="dl-group__title">{group.title}</p>
+                        <span className="dl-badge" data-status={status}>
+                          {STATUS_TEXT[status]}
+                        </span>
+                      </div>
+                      <p className="dl-group__sub">
+                        {group.seasons.length > 1 ? `${group.seasons.length} 季 · ` : ''}
+                        {group.items.length} 集
+                        {ready > 0 && ` · 已完成 ${ready}`}
+                        {running > 0 && ` · 进行中 ${running}`}
+                        {failed > 0 && ` · 失败 ${failed}`}
+                        {bytes > 0 && ` · ${fmtBytes(bytes)}`}
+                      </p>
+                      <div className="dl-bar" data-state={status}>
+                        <span style={{ width: `${status === 'ready' ? 100 : progress}%` }} />
+                      </div>
+                      {group.seasons.length > 1 && (
+                        <div className="dl-group__seasons">
+                          {group.seasons.map((season) => (
+                            <span className="dl-season-chip" key={season.key}>
+                              {season.label !== '' ? season.label : '全部集数'} {season.items.length}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <p className="dl-row__note">
-                      <span className="dl-badge" data-status={item.status}>
-                        {STATUS_TEXT[item.status]}
-                      </span>
-                      {item.status === 'failed'
-                        ? item.error
-                        : item.status === 'ready'
-                          ? (item.file !== '' ? item.file : item.message)
-                          : item.message}
-                    </p>
-                  </div>
-                  <div className="dl-row__actions">
-                    {item.status === 'ready' ? (
-                      <>
-                        <button
-                          className="btn btn--ghost btn--sm"
-                          onClick={() => {
-                            location.hash = playHash(item.seriesId, item.episodeId, item.episodeNo);
-                          }}
-                        >
-                          播放
-                        </button>
-                        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('reveal', item)}>
-                          定位
-                        </button>
-                      </>
-                    ) : null}
-                    {(item.status === 'working' || item.status === 'queued') && (
-                      <>
-                        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('pause', item)}>
-                          暂停
-                        </button>
-                        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('cancel', item)}>
-                          取消
-                        </button>
-                      </>
-                    )}
-                    {(item.status === 'paused' || item.status === 'canceled') && (
-                      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('resume', item)}>
-                        继续
+                    <div className="dl-group__side">
+                      {selectMode && selectedCount > 0 && <span className="dl-selected-count">已选 {selectedCount}</span>}
+                      <button
+                        className="btn btn--ghost btn--sm"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleGroup(group.key);
+                        }}
+                      >
+                        {collapsed ? `展开 ${group.items.length} 集` : '收起'}
                       </button>
-                    )}
-                    {item.status === 'failed' && (
-                      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void act('retry', item)}>
-                        重试
-                      </button>
-                    )}
-                    <button className="btn btn--ghost btn--sm dl-danger" disabled={busy} onClick={() => void act('remove', item)}>
-                      删除
-                    </button>
-                  </div>
+                    </div>
+                  </header>
+                  {!collapsed && (
+                    <div className="dl-group__body">
+                      {group.seasons.map((season) => (
+                        <section className="dl-season" key={season.key}>
+                          {(group.seasons.length > 1 || season.label !== '') && (
+                            <h3 className="dl-season__title">
+                              {season.label !== '' ? season.label : '全部集数'}
+                              <span>{season.items.length} 集</span>
+                            </h3>
+                          )}
+                          {season.items.map(renderItem)}
+                        </section>
+                      ))}
+                    </div>
+                  )}
                 </article>
               );
             })}

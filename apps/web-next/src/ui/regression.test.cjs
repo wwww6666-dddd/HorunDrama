@@ -115,3 +115,24 @@ test('recommend feed upgrades openhongguo and keeps batch detail diagnostics', (
   assert.ok(feed.includes('推荐流组装'));
 });
 
+test('downloads page merges seasons of the same drama into one card', () => {
+  const code = fs.readFileSync(path.join(srcRoot, 'views/Downloads.tsx'), 'utf8');
+  assert.match(code, /buildGroups\(items\)/);
+  assert.match(code, /item\.groupKey/);
+  assert.ok(code.includes('className="dl-group"'));
+  assert.ok(code.includes('group.seasons.map'));
+  assert.ok(code.includes('group.seasons.length > 1'));
+});
+
+test('downloads use drama folder and season-aware filenames', () => {
+  const manager = fs.readFileSync(path.join(srcRoot, '../../core/src/media/downloads.ts'), 'utf8');
+  assert.match(manager, /seriesDir\(row\.seriesTitle\)/);
+  assert.match(manager, /downloadFileStem\(row\.seriesTitle, row\.episodeNo\)/);
+  assert.match(manager, /migrateDownloadFolders\(\)/);
+  const store = fs.readFileSync(path.join(srcRoot, '../../core/src/store/downloads.ts'), 'utf8');
+  assert.match(store, /groupTitle: names\.groupTitle/);
+  const names = fs.readFileSync(path.join(srcRoot, '../../core/src/media/series-name.ts'), 'utf8');
+  assert.ok(names.includes('SEASON_SUFFIX'));
+  assert.ok(names.includes('groupKeyOf'));
+});
+

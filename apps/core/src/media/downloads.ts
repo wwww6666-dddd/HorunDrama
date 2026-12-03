@@ -15,6 +15,7 @@ import { resolveWebStream } from '../sources/webplay.ts';
 import { transcodeEpisode } from './transcode.ts';
 import { getSettings } from '../store/settings.ts';
 import { safeName } from './safe-name.ts';
+import { downloadFileStem, seriesFolderName, splitSeriesTitle } from './series-name.ts';
 import { createLogger } from '../util/log.ts';
 import {
   downloadSummary,
@@ -35,9 +36,90 @@ let pumping = false;
 
 resetInterrupted();
 
+try {
+  const migrated = migrateDownloadFolders();
+  if (migrated > 0) log.info(`已迁移 ${migrated} 个下载文件到剧名文件夹`);
+} catch (err) {
+  log.warn(`下载文件迁移失败：${(err as Error).message}`);
+}
+
 function qualitySuffix(definition: string): string {
   const clean = definition.replace(/[^0-9a-zA-Z]/g, '');
   return clean === '' ? '' : `-${clean}`;
+}
+
+/** 同一部剧的多季共用一个文件夹；文件名用季标记区分。 */
+function seriesDir(seriesTitle: string): string {
+  const root = path.resolve(getSettings().downloadDir);
+  const preferred = path.join(root, safeName(seriesFolderName(seriesTitle)));
+  if (fs.existsSync(preferred)) return preferred;
+  // 已经存在的剧名文件夹若标题标点与当前季不同，按归一化 key 复用最早建好的那个。
+  const key = splitSeriesTitle(seriesTitle).groupKey;
+  try {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const parts = splitSeriesTitle(entry.name);
+      if (parts.groupKey === key && parts.seasonLabel === '') return path.join(root, entry.name);
+    }
+  } catch {
+    /* 下载目录还不存在时由下载流程创建 */
+  }
+  return preferred;
+}
+
+function readyTargetPath(row: DownloadRow): string {
+  return path.join(
+    seriesDir(row.seriesTitle),
+    `${downloadFileStem(row.seriesTitle, row.episodeNo)}${qualitySuffix(row.quality)}.mp4`,
+  );
+}
+
+/**
+ * 把旧版本已经下载好的文件迁到「剧名」文件夹。
+ *
+ * 旧版本按完整 seriesTitle（含「第二季」）建文件夹；2.4.2 之后同一剧的
+ * 多季共用剧名文件夹。迁移只处理 ready 且文件仍在下载目录内的任务，
+ * 失败就保留原文件与旧路径，不影响继续播放/删除。
+ */
+function migrateDownloadFolders(): number {
+  const downloadDir = path.resolve(getSettings().downloadDir);
+  let moved = 0;
+  for (const row of listDownloads(5000)) {
+    if (row.status !== 'ready' || row.file === '') continue;
+    const from = path.resolve(row.file);
+    if (!from.startsWith(downloadDir + path.sep) || !fs.existsSync(from)) continue;
+    const target = path.resolve(readyTargetPath(row));
+    if (target === from) continue;
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      let dest = target;
+      if (fs.existsSync(dest)) {
+        const ext = path.extname(dest);
+        const stem = dest.slice(0, -ext.length);
+        let n = 2;
+        while (fs.existsSync(dest)) {
+          dest = `${stem} (${n})${ext}`;
+          n += 1;
+        }
+      }
+      try {
+        fs.renameSync(from, dest);
+      } catch {
+        fs.copyFileSync(from, dest);
+        fs.rmSync(from, { force: true });
+      }
+      updateDownload(row.id, { file: dest });
+      try {
+        fs.rmdirSync(path.dirname(from));
+      } catch {
+        /* 旧目录还有别的集就保留 */
+      }
+      moved += 1;
+    } catch (err) {
+      log.warn(`迁移下载文件失败 ${row.episodeId}: ${(err as Error).message}`);
+    }
+  }
+  return moved;
 }
 
 /** 直连下载：官网 360p 的 mp4 是明文 H.264，不需要转码，直接落盘。 */
@@ -100,7 +182,7 @@ async function run(row: DownloadRow): Promise<void> {
   let part = '';
 
   try {
-    const dir = path.join(getSettings().downloadDir, safeName(row.seriesTitle));
+    const dir = seriesDir(row.seriesTitle);
     await fsp.mkdir(dir, { recursive: true });
 
     // 先试 App 源（高清，走转码）；失败就退到官网 360p 直连，至少能下载成
@@ -114,7 +196,7 @@ async function run(row: DownloadRow): Promise<void> {
     if (stream === null) {
       const direct = await resolveWebStream(row.episodeId);
       if (direct === null) throw new Error('上游暂时没有可用的播放地址');
-      const directTarget = path.join(dir, `第${row.episodeNo}集${qualitySuffix(direct.definition)}.mp4`);
+      const directTarget = path.join(dir, `${downloadFileStem(row.seriesTitle, row.episodeNo)}${qualitySuffix(direct.definition)}.mp4`);
       part = `${directTarget}.part`;
       updateDownload(row.id, { quality: direct.definition, message: '下载中（流畅）' });
       await downloadDirect(
@@ -143,7 +225,7 @@ async function run(row: DownloadRow): Promise<void> {
 
     updateDownload(row.id, { quality: stream.definition });
 
-    const target = path.join(dir, `第${row.episodeNo}集${qualitySuffix(stream.definition)}.mp4`);
+    const target = path.join(dir, `${downloadFileStem(row.seriesTitle, row.episodeNo)}${qualitySuffix(stream.definition)}.mp4`);
     part = `${target}.part`;
 
     const cached = await transcodeEpisode(
@@ -276,8 +358,12 @@ export async function removeDownloadTask(id: string, deleteFile = true): Promise
       await fsp.rm(file, { force: true }).catch(() => undefined);
     }
   }
-  // 顺手清掉空着的剧集目录（非空时 rmdir 会失败，正好保留别人的文件）
-  await fsp.rmdir(path.join(downloadDir, safeName(row.seriesTitle))).catch(() => undefined);
+  // 顺手清掉空着的本剧文件夹（多季共用；非空时 rmdir 会失败，正好保留其它集）
+  const folder =
+    row.file !== '' ? path.dirname(path.resolve(row.file)) : seriesDir(row.seriesTitle);
+  if (folder !== downloadDir && folder.startsWith(downloadDir + path.sep)) {
+    await fsp.rmdir(folder).catch(() => undefined);
+  }
   return true;
 }
 

@@ -108,6 +108,10 @@ export interface DownloadItem {
   error: string;
   createdAt: number;
   updatedAt: number;
+  groupTitle: string;
+  groupKey: string;
+  seasonLabel: string;
+  seasonNumber: number;
 }
 
 export interface DownloadSummary {

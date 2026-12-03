@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DATA_ROOT } from '../config.ts';
+import { splitSeriesTitle } from '../media/series-name.ts';
 import { createLogger } from '../util/log.ts';
 
 const log = createLogger('downloads-store');
@@ -58,6 +59,11 @@ export interface DownloadRow {
   error: string;
   createdAt: number;
   updatedAt: number;
+  /** 去掉季标记后的剧名，前端按此合并同一部剧的多季。 */
+  groupTitle: string;
+  groupKey: string;
+  seasonLabel: string;
+  seasonNumber: number;
 }
 
 interface RawDownload {
@@ -80,6 +86,7 @@ interface RawDownload {
 }
 
 function map(row: RawDownload): DownloadRow {
+  const names = splitSeriesTitle(row.series_title);
   return {
     id: row.id,
     seriesId: row.series_id,
@@ -97,6 +104,10 @@ function map(row: RawDownload): DownloadRow {
     error: row.error,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    groupTitle: names.groupTitle,
+    groupKey: names.groupKey,
+    seasonLabel: names.seasonLabel,
+    seasonNumber: names.seasonNumber,
   };
 }
 
