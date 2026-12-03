@@ -14,6 +14,8 @@ import { copyToClipboard } from '../app-info.ts';
 import { playHash, parsePlay } from '../routes.ts';
 import { useApp } from '../store.ts';
 import { hongguoShareLink, parseSharedLink } from '../share.ts';
+import { IconCheck, IconCopy } from './icons.tsx';
+import { useOverlayOrigin, useOverlayPresence } from './overlay.ts';
 
 /** 解析出来的待观看目标（先给用户看一眼再跳） */
 interface Preview {
@@ -29,6 +31,10 @@ interface Preview {
 export function ShareDialog(): JSX.Element | null {
   const open = useApp((s) => s.shareOpen);
   const closeShare = useApp((s) => s.closeShare);
+  const overlayOrigin = useApp((s) => s.overlayOrigin);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const { visible, closing, requestClose } = useOverlayPresence(open, closeShare);
+  useOverlayOrigin(cardRef, overlayOrigin, visible);
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,13 +62,13 @@ export function ShareDialog(): JSX.Element | null {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') closeShare();
+      if (event.key === 'Escape') requestClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, closeShare]);
+  }, [open, requestClose]);
 
-  if (!open) return null;
+  if (!visible) return null;
 
   const copyCurrent = (): void => {
     if (current === null) return;
@@ -132,17 +138,20 @@ export function ShareDialog(): JSX.Element | null {
 
   const startWatch = (): void => {
     if (preview === null) return;
-    closeShare();
-    location.hash = playHash(preview.seriesId, preview.episodeId, preview.no, preview.startAt);
+    const target = playHash(preview.seriesId, preview.episodeId, preview.no, preview.startAt);
+    requestClose();
+    window.setTimeout(() => {
+      location.hash = target;
+    }, 190);
   };
 
   const currentLink =
     current === null ? '' : hongguoShareLink(current.seriesId, current.episodeId, current.no, current.at);
 
   return (
-    <div className="sharedlg" role="dialog" aria-modal="true" aria-label="分享续播">
-      <button type="button" className="sharedlg__mask" aria-label="关闭" onClick={closeShare} />
-      <div className="sharedlg__card">
+    <div className="sharedlg" role="dialog" aria-modal="true" aria-label="分享续播" data-closing={closing}>
+      <button type="button" className="sharedlg__mask" aria-label="关闭" onClick={requestClose} />
+      <div className="sharedlg__card" ref={cardRef} data-closing={closing}>
         <header className="sharedlg__head">
           <div>
             <h2 className="sharedlg__title">分享续播</h2>
@@ -157,7 +166,7 @@ export function ShareDialog(): JSX.Element | null {
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              closeShare();
+              requestClose();
             }}
             aria-label="关闭"
           >
@@ -179,7 +188,14 @@ export function ShareDialog(): JSX.Element | null {
                   value={currentLink}
                   onFocus={(e) => e.target.select()}
                 />
-                <button className="sharedlg__btn sharedlg__btn--primary" onClick={copyCurrent}>
+                <button
+                  className="sharedlg__btn sharedlg__btn--primary sharedlg__copy"
+                  data-copied={copied}
+                  onClick={copyCurrent}
+                >
+                  <span className="sharedlg__copy-icon">
+                    {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                  </span>
                   {copied ? '已复制' : '复制链接'}
                 </button>
               </div>

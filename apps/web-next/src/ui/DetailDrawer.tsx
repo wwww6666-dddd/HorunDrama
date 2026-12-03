@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type SeriesDetail } from '../api.ts';
@@ -24,9 +24,22 @@ function fmtPlay(n: number): string {
 export function DetailDrawer({ seriesId }: { seriesId: string }): JSX.Element {
   const closeDetail = useApp((s) => s.closeDetail);
   const { data, error, loading, reload } = useAsync((signal) => api.series(seriesId, signal), [seriesId]);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
   const [root, setRoot] = useState<HTMLElement>(
     () => (document.fullscreenElement as HTMLElement | null) ?? document.body,
   );
+
+  /** 先播收回动画，再从 store 里摘掉抽屉。 */
+  const requestClose = useCallback((): void => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    window.setTimeout(() => {
+      closingRef.current = false;
+      closeDetail();
+    }, 220);
+  }, [closeDetail]);
 
   // 全屏状态变化时把抽屉搬到新的全屏宿主里（退出全屏再搬回 body）
   useEffect(() => {
@@ -41,20 +54,21 @@ export function DetailDrawer({ seriesId }: { seriesId: string }): JSX.Element {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') closeDetail();
+      if (e.key === 'Escape') requestClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeDetail]);
+  }, [requestClose]);
 
   return createPortal(
     <>
-      <div className="detail-backdrop" onClick={closeDetail} />
+      <div className="detail-backdrop" data-closing={closing} onClick={requestClose} />
       <aside
         className="detail-panel"
         role="dialog"
         aria-modal="true"
         aria-label={data?.drama.title ?? '剧集详情'}
+        data-closing={closing}
       >
         <button
           type="button"
@@ -63,7 +77,7 @@ export function DetailDrawer({ seriesId }: { seriesId: string }): JSX.Element {
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            closeDetail();
+            requestClose();
           }}
           title="收起"
           aria-label="收起"

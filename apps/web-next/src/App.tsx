@@ -12,6 +12,7 @@ import { MiniPlayer } from './views/MiniPlayer.tsx';
 import { LoginDialog } from './ui/LoginDialog.tsx';
 import { RewardDialog } from './ui/RewardDialog.tsx';
 import { ShareDialog } from './ui/ShareDialog.tsx';
+import { ToastHost } from './ui/Toast.tsx';
 import { Play } from './views/Play.tsx';
 import { Theater } from './views/Theater.tsx';
 import { Feed } from './views/Feed.tsx';
@@ -159,6 +160,7 @@ export function App(): JSX.Element {
         <RewardDialog />
         <ShareDialog />
         <UpdateCard />
+        <ToastHost />
       </>
     );
   }
@@ -180,6 +182,7 @@ export function App(): JSX.Element {
       <RewardDialog />
       <ShareDialog />
       <UpdateCard />
+      <ToastHost />
     </>
   );
 }

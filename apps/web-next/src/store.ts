@@ -19,6 +19,12 @@ export type Theme = 'dark' | 'light';
 export type Accent = 'ember' | 'jade' | 'violet' | 'azure' | 'rose' | 'amber';
 export type LibraryTab = 'fav' | 'history' | 'likes' | 'follow';
 
+/** 触发按钮的视口坐标；弹层从这里展开、收回。 */
+export interface OverlayOrigin {
+  x: number;
+  y: number;
+}
+
 interface AppState {
   view: View;
   theme: Theme;
@@ -38,14 +44,16 @@ interface AppState {
   loginOpen: boolean;
   /** 打赏弹窗开关 */
   rewardOpen: boolean;
-  openReward: () => void;
+  /** 弹层展开原点；null=没有触发位置，按中心展开 */
+  overlayOrigin: OverlayOrigin | null;
+  openReward: (origin?: OverlayOrigin) => void;
   closeReward: () => void;
   /** 「分享续播」弹窗开关（复制本集链接 / 解析别人分享的红果链接） */
   shareOpen: boolean;
-  openShare: () => void;
+  openShare: (origin?: OverlayOrigin) => void;
   closeShare: () => void;
   refreshAccount: () => Promise<void>;
-  openLogin: () => void;
+  openLogin: (origin?: OverlayOrigin) => void;
   closeLogin: () => void;
   /** 当前打开的详情（剧 id）；null=关闭 */
   detailId: string | null;
@@ -107,6 +115,7 @@ export const useApp = create<AppState>((set, get) => ({
   openUpdateCard: () => set({ updateCardOpen: true }),
   closeUpdateCard: () => set({ updateCardOpen: false }),
   loginOpen: false,
+  overlayOrigin: null,
   detailId: null,
   libraryTab: 'fav',
   setView: (view) => set({ view }),
@@ -165,14 +174,14 @@ export const useApp = create<AppState>((set, get) => ({
       set({ account: null });
     }
   },
-  openLogin: () => set({ loginOpen: true }),
+  openLogin: (origin) => set({ loginOpen: true, overlayOrigin: origin ?? null }),
+  closeLogin: () => set({ loginOpen: false, overlayOrigin: null }),
   rewardOpen: false,
-  openReward: () => set({ rewardOpen: true }),
-  closeReward: () => set({ rewardOpen: false }),
+  openReward: (origin) => set({ rewardOpen: true, overlayOrigin: origin ?? null }),
+  closeReward: () => set({ rewardOpen: false, overlayOrigin: null }),
   shareOpen: false,
-  openShare: () => set({ shareOpen: true }),
-  closeShare: () => set({ shareOpen: false }),
-  closeLogin: () => set({ loginOpen: false }),
+  openShare: (origin) => set({ shareOpen: true, overlayOrigin: origin ?? null }),
+  closeShare: () => set({ shareOpen: false, overlayOrigin: null }),
   openDetail: (seriesId) => set({ detailId: seriesId }),
   closeDetail: () => set({ detailId: null }),
 }));

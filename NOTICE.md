@@ -12,6 +12,7 @@
 | FFmpeg | **GPL-3.0**（构建启用 `--enable-gpl --enable-version3`） | 打包时放入 `resources/ffmpeg`；对应源码、构建参数与书面 offer 见根 `FFMPEG-SOURCE.md` |
 | hgsigner | **Apache-2.0**（源自 `openhongguo/cmd/hgsigner`；Go 运行时为 BSD） | 打包时放入 `resources/hgsigner`，仅本机回环调用；包内 `LICENSE` / `GO_LICENSE` 随附 |
 | ttEncrypt（`playback-device.js` 内） | **源自 GPL-3.0 项目** | 随本项目以 GPL-3.0 整体发布 |
+| liquid-glass | MIT | 位移图与折射公式移植自 `archisvaze/liquid-glass`；`apps/web-next/src/ui/liquidGlass.tsx` 与 `liquidGlass.LICENSE` |
 
 GPL-3.0 的部分源自本项目对上游协议兼容性实现的需要；分发时请保留上述许可证文件。
 

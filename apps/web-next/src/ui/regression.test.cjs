@@ -136,3 +136,67 @@ test('downloads use drama folder and season-aware filenames', () => {
   assert.ok(names.includes('groupKeyOf'));
 });
 
+test('downloads page has task-shaped skeleton and actionable empty states', () => {
+  const code = fs.readFileSync(path.join(srcRoot, 'views/Downloads.tsx'), 'utf8');
+  const css = fs.readFileSync(path.join(srcRoot, 'design/downloads.css'), 'utf8');
+  assert.ok(code.includes('function DownloadSkeleton'));
+  assert.match(code, /<DownloadSkeleton \/>/);
+  assert.ok(code.includes('还没有下载任务'));
+  assert.ok(code.includes('去剧场找剧'));
+  assert.ok(code.includes('查看全部任务'));
+  assert.ok(code.includes('打开下载目录'));
+  assert.doesNotMatch(code, /StateBlock/);
+  assert.match(css, /dl-empty__art/);
+  assert.match(css, /dl-skel-thumb/);
+});
+
+test('download row uses progress as background instead of a second bar', () => {
+  const code = fs.readFileSync(path.join(srcRoot, 'views/Downloads.tsx'), 'utf8');
+  const css = fs.readFileSync(path.join(srcRoot, 'design/downloads.css'), 'utf8');
+  assert.ok(code.includes("'--dl-progress'"));
+  assert.doesNotMatch(code, /<div className="dl-bar" data-state=\{item\.status\}>/);
+  assert.match(css, /--dl-fill/);
+  assert.match(css, /linear-gradient\(90deg, var\(--dl-fill\) 0 var\(--dl-progress\)/);
+});
+
+test('global toast and overlay origin are wired into the shell', () => {
+  const app = fs.readFileSync(path.join(srcRoot, 'App.tsx'), 'utf8');
+  const toast = fs.readFileSync(path.join(srcRoot, 'ui/Toast.tsx'), 'utf8');
+  const overlay = fs.readFileSync(path.join(srcRoot, 'ui/overlay.ts'), 'utf8');
+  assert.ok(app.includes('<ToastHost />'));
+  assert.match(toast, /export const toast/);
+  assert.match(toast, /toast__action/);
+  assert.match(overlay, /useOverlayPresence/);
+  assert.match(overlay, /--overlay-origin-x/);
+  const share = fs.readFileSync(path.join(srcRoot, 'ui/ShareDialog.tsx'), 'utf8');
+  assert.ok(share.includes('IconCheck'));
+  assert.ok(share.includes("data-copied={copied}"));
+});
+
+test('liquid dock uses spring deformation and pointer-lit glass', () => {
+  const css = fs.readFileSync(path.join(srcRoot, 'design/glass.css'), 'utf8');
+  const dock = fs.readFileSync(path.join(srcRoot, 'ui/Dock.tsx'), 'utf8');
+  const liquid = fs.readFileSync(path.join(srcRoot, 'ui/liquidGlass.tsx'), 'utf8');
+  const feed = fs.readFileSync(path.join(srcRoot, 'views/Feed.tsx'), 'utf8');
+  const feedCss = fs.readFileSync(path.join(srcRoot, 'design/feed.css'), 'utf8');
+  assert.match(css, /\.dock__indicator/);
+  assert.match(css, /--dock-mx/);
+  assert.match(css, /\.topbar::before/);
+  assert.match(liquid, /feDisplacementMap/);
+  assert.ok(dock.includes('requestAnimationFrame'));
+  assert.ok(dock.includes('scaleX'));
+  assert.ok(dock.includes("'--dock-x'"));
+  assert.ok(feed.includes('useLiquidGlass(tabsRef'));
+  assert.match(feedCss, /--liquid-filter/);
+  assert.doesNotMatch(css, /dock-water|dock-caustic|dock-sheen|topbar-water|topbar-sheen/);
+});
+
+test('feed side list paints focus by distance to center', () => {
+  const code = fs.readFileSync(path.join(srcRoot, 'views/Feed.tsx'), 'utf8');
+  const css = fs.readFileSync(path.join(srcRoot, 'design/v2.css'), 'utf8');
+  assert.ok(code.includes('updateSideFocus'));
+  assert.match(code, /--side-focus/);
+  assert.match(css, /--side-focus/);
+  assert.match(css, /opacity: calc\(0\.36 \+ var\(--side-focus\)/);
+});
+

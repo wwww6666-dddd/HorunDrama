@@ -5,6 +5,7 @@ import { api, coverOf, type CommentItem, type DanmakuItem, type FeedItem, type F
 import { useApp } from '../store.ts';
 import { DanmakuLayer } from '../ui/DanmakuLayer.tsx';
 import { DramaPlayer } from '../ui/DramaPlayer.tsx';
+import { LiquidGlassDefs, useLiquidGlass } from '../ui/liquidGlass.tsx';
 import { useDanmaku } from '../hooks/useDanmaku.ts';
 import { useTilt } from '../hooks/useTilt.ts';
 import { readDanmakuPrefs, writeDanmakuPrefs, type DanmakuPrefs } from '../settings/danmaku.ts';
@@ -99,6 +100,18 @@ export function Feed(): JSX.Element {
   const sideItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   /** 推荐页容器：全屏宿主 + 闲置隐藏的挂载点 */
   const feedRootRef = useRef<HTMLDivElement | null>(null);
+  /** 顶部「关注/漫剧/真人剧/推荐」玻璃条 */
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  /** 左侧片单聚焦：按卡片中心到列表中心的距离写 --side-focus，不触发整页重渲染 */
+  const sideFocusRaf = useRef(0);
+  const tabsGlass = useLiquidGlass(tabsRef, 'feed-tabs', {
+    radius: 22,
+    bezel: 10,
+    thickness: 28,
+    ior: 1.58,
+    strength: 0.5,
+    saturation: 1.45,
+  });
   /** 播放设置（和剧场页共用同一份 settings.json） */
   const [rate, setRate] = useState<number>(() => readPlaybackRate() ?? 1);
   const [playPrefs, setPlayPrefs] = useState({ autoPlayNext: true, skipIntroSec: 0, skipOutroSec: 0 });
@@ -116,6 +129,37 @@ export function Feed(): JSX.Element {
       if (chromeTimer.current !== null) window.clearTimeout(chromeTimer.current);
     };
   }, [wake]);
+
+  /**
+   * 滚动聚焦：卡片离片单中线越近越亮、略放大；越远越暗、略缩小。
+   * 直接写 CSS 变量而不是 setState，滚动时不会把整页重新渲染。
+   */
+  const updateSideFocus = useCallback((): void => {
+    if (sideFocusRaf.current !== 0) window.cancelAnimationFrame(sideFocusRaf.current);
+    sideFocusRaf.current = window.requestAnimationFrame(() => {
+      sideFocusRaf.current = 0;
+      const list = sideListRef.current;
+      if (list === null) return;
+      const listRect = list.getBoundingClientRect();
+      const center = listRect.top + listRect.height / 2;
+      const half = Math.max(1, listRect.height / 2);
+      for (const card of sideItemRefs.current) {
+        if (card === null) continue;
+        const rect = card.getBoundingClientRect();
+        const distance = Math.min(1, Math.abs(rect.top + rect.height / 2 - center) / half);
+        card.style.setProperty('--side-focus', (1 - distance).toFixed(3));
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    updateSideFocus();
+    window.addEventListener('resize', updateSideFocus);
+    return () => {
+      window.removeEventListener('resize', updateSideFocus);
+      if (sideFocusRaf.current !== 0) window.cancelAnimationFrame(sideFocusRaf.current);
+    };
+  }, [index, items.length, updateSideFocus]);
 
   // 播放设置：进入推荐页读一次，控制条设置面板改了立即写回
   useEffect(() => {
@@ -179,6 +223,7 @@ export function Feed(): JSX.Element {
       // 改完 padding 后 offsetTop 会变，必须重新读一次
       const top = listRect.top + item.offsetTop + cardH / 2 - frameCenter;
       list.scrollTop = Math.max(0, top);
+      updateSideFocus();
     };
 
     /** 连续 30 帧校正（约 0.5s），覆盖视频 metadata / 窗口尺寸落定过程。 */
@@ -201,7 +246,7 @@ export function Feed(): JSX.Element {
       observer?.disconnect();
       window.removeEventListener('resize', onResize);
     };
-  }, [index, items.length]);
+  }, [index, items.length, updateSideFocus]);
   const cursorRef = useRef('');
   const loadingRef = useRef(false);
   const noteTimer = useRef<number | null>(null);
@@ -450,6 +495,7 @@ export function Feed(): JSX.Element {
    * 用户只滑片单到底时也必须补下一页，否则看起来就是“到底了不加载”。
    */
   const onSideScroll = (): void => {
+    updateSideFocus();
     const el = sideListRef.current;
     if (el === null || !hasMore || loadingRef.current) return;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 160) void load(false);
@@ -608,7 +654,21 @@ export function Feed(): JSX.Element {
           </div>
         )}
 
-        <div className="feedv__tabs">
+        <LiquidGlassDefs defs={tabsGlass.defs} />
+        <div
+          className="feedv__tabs"
+          ref={tabsRef}
+          data-liquid={tabsGlass.ready ? 'true' : undefined}
+          onPointerMove={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            event.currentTarget.style.setProperty('--feedtab-mx', `${event.clientX - rect.left}px`);
+            event.currentTarget.style.setProperty('--feedtab-my', `${event.clientY - rect.top}px`);
+          }}
+          onPointerLeave={(event) => {
+            event.currentTarget.style.setProperty('--feedtab-mx', '50%');
+            event.currentTarget.style.setProperty('--feedtab-my', '50%');
+          }}
+        >
           {TABS.map((entry) => (
             <button
               key={entry.tab}

@@ -26,8 +26,12 @@
   --glass-border-strong: rgba(244, 244, 245, 0.24);
   --glass-blur: blur(22px) saturate(1.55);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.38);
-  --glass-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.9);
-  --glass-shadow-lift: 0 26px 56px -28px rgba(0, 0, 0, 0.95);
+  /* 阴影只向下：短距贴地 + 长距柔光，方向、模糊、透明度统一由这三级控制 */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 20px -14px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.2), 0 18px 40px -24px rgba(0, 0, 0, 0.58);
+  --shadow-3: 0 5px 14px rgba(0, 0, 0, 0.22), 0 32px 72px -36px rgba(0, 0, 0, 0.68);
+  --glass-shadow: var(--shadow-2);
+  --glass-shadow-lift: var(--shadow-3);
 
   /* ---------- 背景 ----------
    * 三团极光全部从当前 accent 派生，而不是固定橙 + 固定紫：
@@ -138,8 +142,11 @@
   --glass-border: rgba(24, 24, 27, 0.12);
   --glass-border-strong: rgba(24, 24, 27, 0.2);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(24, 24, 27, 0.06);
-  --glass-shadow: 0 18px 40px -28px rgba(24, 24, 27, 0.28);
-  --glass-shadow-lift: 0 26px 56px -30px rgba(24, 24, 27, 0.36);
+  --shadow-1: 0 1px 2px rgba(24, 24, 27, 0.08), 0 8px 20px -14px rgba(24, 24, 27, 0.24);
+  --shadow-2: 0 2px 6px rgba(24, 24, 27, 0.1), 0 18px 40px -24px rgba(24, 24, 27, 0.28);
+  --shadow-3: 0 5px 14px rgba(24, 24, 27, 0.12), 0 32px 72px -36px rgba(24, 24, 27, 0.34);
+  --glass-shadow: var(--shadow-2);
+  --glass-shadow-lift: var(--shadow-3);
 
   --bg-base: #f3f2ef;
   --bg-deep: #e9e7e2;

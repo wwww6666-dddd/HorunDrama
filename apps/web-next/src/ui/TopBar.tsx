@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import type { JSX, PointerEvent as ReactPointerEvent } from 'react';
 import { api, pingCore, type Health } from '../api.ts';
 import { FEEDBACK_URL, copyToClipboard, openExternalUrl } from '../app-info.ts';
 import { useApp } from '../store.ts';
 import { WindowControls } from './WindowControls.tsx';
 import { IconMoon, IconSearch, IconShare, IconSun } from './icons.tsx';
+import { LiquidGlassDefs, useLiquidGlass } from './liquidGlass.tsx';
+import { pointOf } from './overlay.ts';
+import { toast } from './Toast.tsx';
 
 export function TopBar(): JSX.Element {
   const theme = useApp((s) => s.theme);
@@ -22,9 +25,17 @@ export function TopBar(): JSX.Element {
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<Array<{ text: string; keyword?: string }>>([]);
   const [suggestOpen, setSuggestOpen] = useState(false);
-  const [toast, setToast] = useState('');
-  const toastTimer = useRef<number | null>(null);
   const suggestTimer = useRef<number | null>(null);
+  const barRef = useRef<HTMLElement | null>(null);
+  const liquid = useLiquidGlass(barRef, 'topbar', {
+    radius: 22,
+    bezel: 14,
+    thickness: 30,
+    ior: 1.52,
+    blur: 0.34,
+    saturation: 1.32,
+    strength: 0.33,
+  });
 
   useEffect(() => {
     let alive = true;
@@ -38,13 +49,6 @@ export function TopBar(): JSX.Element {
     };
   }, [setCoreOk]);
 
-  /** 顶栏短提示（反馈/外链失败时不让用户觉得"点了没反应"）。 */
-  const showToast = (text: string): void => {
-    setToast(text);
-    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 2600);
-  };
-
   const runSearch = (value: string): void => {
     const q = value.trim();
     if (q === '') return;
@@ -57,9 +61,9 @@ export function TopBar(): JSX.Element {
   /** 反馈：外链 + 复制链接双保险，并给一个可见反馈。 */
   const openFeedback = (): void => {
     void copyToClipboard(FEEDBACK_URL);
-    showToast('正在打开反馈页；链接已复制，若没弹出可直接粘贴到浏览器');
+    toast.info('正在打开反馈页；链接已复制，若没弹出可直接粘贴到浏览器');
     void openExternalUrl(FEEDBACK_URL).then((ok) => {
-      if (!ok) showToast('浏览器没打开，反馈链接已复制到剪贴板');
+      if (!ok) toast.error('浏览器没打开，反馈链接已复制到剪贴板');
     });
   };
 
@@ -85,8 +89,29 @@ export function TopBar(): JSX.Element {
     }, 180);
   };
 
+  const trackLight = (event: ReactPointerEvent<HTMLElement>): void => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.style.setProperty('--topbar-mx', `${event.clientX - rect.left}px`);
+    event.currentTarget.style.setProperty('--topbar-my', `${event.clientY - rect.top}px`);
+  };
+
+  const resetLight = (event: ReactPointerEvent<HTMLElement>): void => {
+    event.currentTarget.style.setProperty('--topbar-mx', '50%');
+    event.currentTarget.style.setProperty('--topbar-my', '50%');
+  };
+
   return (
-    <header className="topbar">
+    <header
+      className="topbar"
+      ref={barRef}
+      data-liquid={liquid.ready ? 'true' : undefined}
+      onPointerMove={trackLight}
+      onPointerLeave={resetLight}
+      style={{
+        ['--liquid-filter' as string]: liquid.ready ? `url(#${liquid.filterId})` : undefined,
+      }}
+    >
+      <LiquidGlassDefs defs={liquid.defs} />
       <div className="brand" title="HorunDrama">
         <img className="brand__mark" src="/icon.png" alt="" width={30} height={30} />
         <span className="brand__name">HorunDrama</span>
@@ -141,7 +166,7 @@ export function TopBar(): JSX.Element {
           className="btn btn--ghost btn--icon"
           title="打赏作者"
           aria-label="打赏作者"
-          onClick={openReward}
+          onClick={(event) => openReward(pointOf(event))}
         >
           <span className="topbar__glyph">♥</span>
         </button>
@@ -157,7 +182,7 @@ export function TopBar(): JSX.Element {
           className="btn btn--ghost btn--icon"
           title="分享续播"
           aria-label="分享续播"
-          onClick={openShare}
+          onClick={(event) => openShare(pointOf(event))}
         >
           <IconShare size={18} />
         </button>
@@ -203,13 +228,12 @@ export function TopBar(): JSX.Element {
             <span className="account-chip__name">{account.nickname || '已登录'}</span>
           </button>
         ) : (
-          <button className="btn btn--primary" title="登录" onClick={openLogin}>
+          <button className="btn btn--primary" title="登录" onClick={(event) => openLogin(pointOf(event))}>
             登录
           </button>
         )}
         <WindowControls />
       </div>
-      {toast !== '' && <div className="topbar__toast">{toast}</div>}
     </header>
   );
 }

@@ -10,6 +10,7 @@ import {
   type UpdateInfo,
 } from '../app-info.ts';
 import { useApp } from '../store.ts';
+import { pointOf } from './overlay.ts';
 
 type DownloadState = 'idle' | 'downloading' | 'paused' | 'ready' | 'error';
 
@@ -316,8 +317,8 @@ export function UpdateCard(): JSX.Element | null {
         </button>
         <button
           className="btn"
-          onClick={() => {
-            openReward();
+          onClick={(event) => {
+            openReward(pointOf(event));
           }}
         >
           ♥ 打赏（自愿）

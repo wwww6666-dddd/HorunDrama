@@ -15,10 +15,24 @@
   border: 0;
   padding: 0;
   cursor: default;
-  background: rgba(8, 6, 5, 0.62);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(8, 6, 5, 0.32);
+  overflow: hidden;
   animation: reward-fade 0.18s var(--ease-out);
+}
+
+.reward__mask::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 100% at 50% 46%, rgba(8, 6, 5, 0.34) 0%, rgba(8, 6, 5, 0.16) 56%, transparent 100%);
+  -webkit-backdrop-filter: blur(16px) saturate(0.9);
+  backdrop-filter: blur(16px) saturate(0.9);
+  -webkit-mask-image: radial-gradient(120% 100% at 50% 46%, #000 0 44%, rgba(0, 0, 0, 0.55) 74%, transparent 100%);
+  mask-image: radial-gradient(120% 100% at 50% 46%, #000 0 44%, rgba(0, 0, 0, 0.55) 74%, transparent 100%);
+}
+
+.reward[data-closing='true'] .reward__mask {
+  animation: reward-fade-out 0.18s var(--ease-out) both;
 }
 
 .reward__card {
@@ -34,8 +48,15 @@
   background:
     var(--glass-bg-strong),
     color-mix(in srgb, var(--bg-base) 94%, transparent);
-  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.85);
-  animation: reward-in 0.22s var(--ease-out);
+  box-shadow: var(--glass-highlight), var(--shadow-3);
+  transform-origin: var(--overlay-origin-x, 100%) var(--overlay-origin-y, 8%);
+  animation: reward-in 0.24s var(--ease-spring);
+}
+
+.reward__card[data-closing='true'],
+.reward[data-closing='true'] .reward__card {
+  pointer-events: none;
+  animation: reward-out 0.18s var(--ease-out) both;
 }
 
 .reward__head {
@@ -212,13 +233,36 @@
   }
 }
 
+@keyframes reward-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes reward-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(10px) scale(0.96);
+    filter: blur(6px);
   }
   to {
     opacity: 1;
     transform: none;
+    filter: blur(0);
+  }
+}
+
+@keyframes reward-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.965);
+    filter: blur(4px);
   }
 }

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import { api, type DownloadItem, type DownloadsPayload } from '../api.ts';
 import { Page } from '../ui/Page.tsx';
-import { StateBlock } from '../ui/StateBlock.tsx';
+import { IconDownload } from '../ui/icons.tsx';
+import { toast } from '../ui/Toast.tsx';
+import { useApp } from '../store.ts';
 import { playHash } from '../routes.ts';
 
 type Filter = 'all' | 'active' | 'done';
@@ -110,7 +112,41 @@ function buildGroups(items: DownloadItem[]): DownloadGroup[] {
   return groups;
 }
 
+/** 下载页骨架：直接按剧卡 + 单集行的真实结构铺，首屏不跳版。 */
+function DownloadSkeleton(): JSX.Element {
+  return (
+    <div className="dl-skeleton" aria-busy="true" aria-label="正在读取下载任务">
+      {[0, 1, 2].map((group) => (
+        <div className="dl-group dl-group--skeleton" key={group}>
+          <div className="dl-group__head">
+            <div className="skeleton dl-skel-cover" />
+            <div className="dl-group__main">
+              <div className="skeleton dl-skel-line" style={{ width: group === 1 ? '44%' : '58%', height: 18 }} />
+              <div className="skeleton dl-skel-line" style={{ width: '32%', height: 12, marginTop: 8 }} />
+              <div className="skeleton dl-skel-line" style={{ width: '100%', height: 4, marginTop: 14, borderRadius: 999 }} />
+            </div>
+            <div className="skeleton dl-skel-pill" />
+          </div>
+          <div className="dl-skeleton__rows">
+            {Array.from({ length: group === 2 ? 2 : 3 }, (_, row) => (
+              <div className="dl-skeleton__row" key={row}>
+                <div className="skeleton dl-skel-thumb" />
+                <div className="dl-skeleton__row-main">
+                  <div className="skeleton dl-skel-line" style={{ width: `${46 + row * 7}%`, height: 14 }} />
+                  <div className="skeleton dl-skel-line" style={{ width: '28%', height: 11, marginTop: 8 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
 export function Downloads(): JSX.Element {
+  const setView = useApp((s) => s.setView);
   const [data, setData] = useState<DownloadsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -153,6 +189,13 @@ export function Downloads(): JSX.Element {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const openDownloadDir = (): void => {
+    void api
+      .openDownloadDir()
+      .then(() => toast.success('已打开下载目录'))
+      .catch((err) => toast.error(`打不开下载目录：${(err as Error).message}`));
+  };
 
   const activeCount = (data?.summary.queued ?? 0) + (data?.summary.working ?? 0);
   // 有在跑的任务才轮询，避免空转
@@ -205,8 +248,15 @@ export function Downloads(): JSX.Element {
     try {
       await api.downloadAction(action, item.id);
       await refresh();
+      if (action === 'remove') toast.success('已删除任务和本地文件');
+      else if (action === 'reveal') toast.success('已在资源管理器定位文件');
+      else if (action === 'pause') toast.success('已暂停下载');
+      else if (action === 'resume') toast.success('已继续下载');
+      else if (action === 'retry') toast.success('已重新加入队列');
+      else toast.success('已取消下载');
     } catch (err) {
       setError((err as Error).message);
+      toast.error(`操作失败：${(err as Error).message}`);
     } finally {
       setBusyId('');
     }
@@ -231,7 +281,12 @@ export function Downloads(): JSX.Element {
     await refresh();
     setSelected(new Set());
     setBulkBusy('');
-    if (failed > 0) setError(`${label}完成，但有 ${failed} 个任务失败，请重试`);
+    if (failed > 0) {
+      setError(`${label}完成，但有 ${failed} 个任务失败，请重试`);
+      toast.error(`${label}完成，但有 ${failed} 个任务失败`);
+    } else {
+      toast.success(`${label}完成`);
+    }
   };
 
   const toggleSelected = (id: string): void => {
@@ -268,6 +323,7 @@ export function Downloads(): JSX.Element {
         data-status={item.status}
         data-selectable={selectMode}
         data-selected={selected.has(item.id)}
+        style={{ ['--dl-progress' as string]: `${item.status === 'ready' ? 100 : pct}%` }}
         onClick={(event) => {
           if (!selectMode) return;
           if ((event.target as HTMLElement).closest('button, input')) return;
@@ -291,9 +347,6 @@ export function Downloads(): JSX.Element {
             {item.quality !== '' ? item.quality : '等待取流'}
             {item.bytes > 0 && ` · ${fmtBytes(item.bytes)}`}
           </p>
-          <div className="dl-bar" data-state={item.status}>
-            <span style={{ width: `${item.status === 'ready' ? 100 : pct}%` }} />
-          </div>
           <p className="dl-row__note">
             <span className="dl-badge" data-status={item.status}>
               {STATUS_TEXT[item.status]}
@@ -365,7 +418,7 @@ export function Downloads(): JSX.Element {
               ))}
             </select>
           </label>
-          <button className="btn" onClick={() => void api.openDownloadDir().catch(() => undefined)}>
+          <button className="btn" onClick={openDownloadDir}>
             打开下载目录
           </button>
         </div>
@@ -496,15 +549,63 @@ export function Downloads(): JSX.Element {
         </div>
       </div>
 
-      <StateBlock
-        loading={loading}
-        error={error}
-        empty={(data?.items.length ?? 0) === 0}
-        emptyText="还没有下载任务：在剧集详情页点「下载本剧」，或在播放页点下载按钮"
-      >
-        {items.length === 0 ? (
-          <p className="dl-empty-filter">这个筛选下没有任务</p>
-        ) : (
+      {error !== null && data !== null && (
+        <div className="dl-errorbar" role="alert">
+          <span>{error}</span>
+          <button className="btn btn--ghost btn--sm" onClick={() => void refresh()}>
+            重试
+          </button>
+          <button className="dl-errorbar__close" onClick={() => setError(null)} aria-label="收起错误提示">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <DownloadSkeleton />
+      ) : error !== null && data === null ? (
+        <div className="state state--error">
+          <p>{error}</p>
+          <button className="btn" onClick={() => void refresh()}>
+            重试
+          </button>
+        </div>
+      ) : (data?.items.length ?? 0) === 0 ? (
+        <div className="dl-empty">
+          <div className="dl-empty__art" aria-hidden="true">
+            <span className="dl-empty__ring" />
+            <span className="dl-empty__ring dl-empty__ring--late" />
+            <IconDownload size={30} />
+          </div>
+          <h2 className="dl-empty__title">还没有下载任务</h2>
+          <p className="dl-empty__desc">
+            在剧集详情页点「下载本剧」，或在播放页点下载按钮。下载完成后会按剧名归档，多季共用同一个文件夹。
+          </p>
+          <div className="dl-empty__actions">
+            <button className="btn btn--primary" onClick={() => setView('theater')}>
+              去剧场找剧
+            </button>
+            <button className="btn" onClick={openDownloadDir}>
+              打开下载目录
+            </button>
+          </div>
+        </div>
+      ) : items.length === 0 ? (
+        <div className="dl-empty dl-empty--filter">
+          <div className="dl-empty__art dl-empty__art--small" aria-hidden="true">
+            <IconDownload size={22} />
+          </div>
+          <h2 className="dl-empty__title">这个筛选下没有任务</h2>
+          <p className="dl-empty__desc">
+            {filter === 'active' ? '当前没有进行中或已暂停的任务。' : '还没有已完成的任务，先下载一集试试。'}
+          </p>
+          <div className="dl-empty__actions">
+            <button className="btn" onClick={() => setFilter('all')}>
+              查看全部任务
+            </button>
+          </div>
+        </div>
+      ) : (
           <div className="dl-groups">
             {groups.map((group) => {
               const cover = group.cover !== '' ? `/api/img?url=${encodeURIComponent(group.cover)}` : '';
@@ -590,7 +691,6 @@ export function Downloads(): JSX.Element {
             })}
           </div>
         )}
-      </StateBlock>
     </Page>
   );
 }

@@ -26,6 +26,8 @@ import {
   type DanmakuPrefs,
 } from '../settings/danmaku.ts';
 import { writePlaybackRate } from '../settings/playback.ts';
+import { pointOf } from '../ui/overlay.ts';
+import { toast } from '../ui/Toast.tsx';
 
 function mb(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -75,21 +77,22 @@ export function Settings(): JSX.Element {
       if (info.latest === '') throw new Error('还没有发布过 release');
       if (compareVersion(info.latest, APP_VERSION) > 0) {
         setUpdateTone('warn');
-        setUpdateNote(
-          `有新版本 v${info.latest}${info.publishedAt === '' ? '' : `（${info.publishedAt.slice(0, 10)} 发布）`}：点上面的 GitHub Releases 下载`,
-        );
+        const text = `有新版本 v${info.latest}${info.publishedAt === '' ? '' : `（${info.publishedAt.slice(0, 10)} 发布）`}：点上面的 GitHub Releases 下载`;
+        setUpdateNote(text);
+        toast.info(`发现新版本 v${info.latest}`);
       } else {
         setUpdateTone('ok');
         setUpdateNote(`已是最新版本（v${APP_VERSION}）`);
+        toast.success(`已是最新版本 v${APP_VERSION}`);
       }
     } catch (err) {
       const msg = (err as Error).message;
       setUpdateTone('warn');
-      setUpdateNote(
-        msg.includes('还没有发布')
-          ? '仓库还没有发布版本，先看上面的 GitHub Releases'
-          : `检查更新失败：${msg}（也可以直接去 GitHub Releases 看）`,
-      );
+      const text = msg.includes('还没有发布')
+        ? '仓库还没有发布版本，先看上面的 GitHub Releases'
+        : `检查更新失败：${msg}（也可以直接去 GitHub Releases 看）`;
+      setUpdateNote(text);
+      toast.error(msg.includes('还没有发布') ? '仓库还没有发布版本' : `检查更新失败：${msg}`);
     } finally {
       setUpdateBusy(false);
     }
@@ -451,7 +454,7 @@ export function Settings(): JSX.Element {
               微信 / 支付宝收款码，以及作者的联系方式（邮箱 hoppetthappy@gmail.com、QQ 758269701）
             </p>
           </div>
-          <button className="btn" onClick={openReward}>
+          <button className="btn" onClick={(event) => openReward(pointOf(event))}>
             打开
           </button>
         </div>
@@ -786,7 +789,7 @@ export function Settings(): JSX.Element {
             <p className="settings-label">HorunDrama</p>
             <p className="settings-hint">个人自用的 Windows 短剧播放器 · 版本 {APP_VERSION}</p>
           </div>
-          <button className="btn btn--ghost" onClick={openReward}>
+          <button className="btn btn--ghost" onClick={(event) => openReward(pointOf(event))}>
             打赏作者
           </button>
         </div>

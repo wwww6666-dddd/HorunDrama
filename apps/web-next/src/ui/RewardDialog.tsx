@@ -5,9 +5,10 @@
  *   - wechat.jpg  微信收款码
  *   - alipay.jpg  支付宝收款码
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { useApp } from '../store.ts';
+import { useOverlayOrigin, useOverlayPresence } from './overlay.ts';
 import { APP_AUTHOR } from '../app-info.ts';
 
 interface Channel {
@@ -43,19 +44,23 @@ const CONTACTS: Array<{ label: string; value: string }> = [
 export function RewardDialog(): JSX.Element | null {
   const open = useApp((s) => s.rewardOpen);
   const closeReward = useApp((s) => s.closeReward);
+  const overlayOrigin = useApp((s) => s.overlayOrigin);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const { visible, closing, requestClose } = useOverlayPresence(open, closeReward);
+  useOverlayOrigin(cardRef, overlayOrigin, visible);
   const [active, setActive] = useState<Channel['key']>('wechat');
   const [copied, setCopied] = useState('');
 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') closeReward();
+      if (event.key === 'Escape') requestClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, closeReward]);
+  }, [open, requestClose]);
 
-  if (!open) return null;
+  if (!visible) return null;
 
   const channel = CHANNELS.find((c) => c.key === active) ?? CHANNELS[0]!;
 
@@ -70,9 +75,9 @@ export function RewardDialog(): JSX.Element | null {
   };
 
   return (
-    <div className="reward" role="dialog" aria-modal="true" aria-label="打赏支持">
-      <button type="button" className="reward__mask" aria-label="关闭" onClick={closeReward} />
-      <div className="reward__card">
+    <div className="reward" role="dialog" aria-modal="true" aria-label="打赏支持" data-closing={closing}>
+      <button type="button" className="reward__mask" aria-label="关闭" onClick={requestClose} />
+      <div className="reward__card" ref={cardRef} data-closing={closing}>
         <header className="reward__head">
           <div>
             <h2 className="reward__title">打赏支持</h2>
@@ -87,7 +92,7 @@ export function RewardDialog(): JSX.Element | null {
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              closeReward();
+              requestClose();
             }}
             aria-label="关闭"
           >

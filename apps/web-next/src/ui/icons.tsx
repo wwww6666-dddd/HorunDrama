@@ -115,6 +115,19 @@ export const IconShare = (p: IconProps): JSX.Element => (
   </Svg>
 );
 
+export const IconCopy = (p: IconProps): JSX.Element => (
+  <Svg {...p}>
+    <rect x="8" y="8" width="12" height="12" rx="2.5" />
+    <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
+  </Svg>
+);
+
+export const IconCheck = (p: IconProps): JSX.Element => (
+  <Svg {...p}>
+    <path d="M4.5 12.5l4.5 4.5 10-10" />
+  </Svg>
+);
+
 export const IconSun = (p: IconProps): JSX.Element => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="4.2" />

@@ -528,8 +528,27 @@
   z-index: var(--z-modal, 120);
   display: grid;
   place-items: center;
-  background: rgba(6, 5, 4, 0.62);
-  backdrop-filter: blur(6px);
+  background: rgba(6, 5, 4, 0.34);
+  animation: dialog-mask-in 0.22s var(--ease-out) both;
+  overflow: hidden;
+}
+
+/* 渐变模糊：中心最实、边缘化开，背景是“压下去”而不是整屏糊死 */
+.dialog-mask::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 100% at 50% 46%, rgba(6, 5, 4, 0.34) 0%, rgba(6, 5, 4, 0.16) 55%, transparent 100%);
+  -webkit-backdrop-filter: blur(16px) saturate(0.9);
+  backdrop-filter: blur(16px) saturate(0.9);
+  -webkit-mask-image: radial-gradient(120% 100% at 50% 46%, #000 0 42%, rgba(0, 0, 0, 0.55) 72%, transparent 100%);
+  mask-image: radial-gradient(120% 100% at 50% 46%, #000 0 42%, rgba(0, 0, 0, 0.55) 72%, transparent 100%);
+  pointer-events: none;
+}
+
+.dialog-mask[data-closing='true'] {
+  pointer-events: none;
+  animation: dialog-mask-out 0.19s var(--ease-out) both;
 }
 
 .dialog {
@@ -537,8 +556,58 @@
   padding: var(--s-5);
   border-radius: var(--r-card);
   border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  box-shadow: var(--shadow-3);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-highlight), var(--shadow-3);
+  transform-origin: var(--overlay-origin-x, 100%) var(--overlay-origin-y, 8%);
+  animation: dialog-in 0.24s var(--ease-spring) both;
+}
+
+.dialog[data-closing='true'] {
+  pointer-events: none;
+  animation: dialog-out 0.18s var(--ease-out) both;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+@keyframes dialog-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+    filter: blur(4px);
+  }
+}
+
+@keyframes dialog-mask-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-mask-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 .dialog__head {

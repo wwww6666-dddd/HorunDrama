@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { api } from '../api.ts';
 import { useApp } from '../store.ts';
+import { useOverlayOrigin, useOverlayPresence } from './overlay.ts';
 
 /**
  * 登录弹窗：手机号 + 验证码。
@@ -13,7 +14,11 @@ import { useApp } from '../store.ts';
 export function LoginDialog(): JSX.Element | null {
   const open = useApp((s) => s.loginOpen);
   const close = useApp((s) => s.closeLogin);
+  const overlayOrigin = useApp((s) => s.overlayOrigin);
   const refreshAccount = useApp((s) => s.refreshAccount);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const { visible, closing, requestClose } = useOverlayPresence(open, close);
+  useOverlayOrigin(cardRef, overlayOrigin, visible);
 
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
@@ -30,9 +35,9 @@ export function LoginDialog(): JSX.Element | null {
       const ok = (payload as { loggedIn?: boolean })?.loggedIn === true;
       if (!ok) return;
       await refreshAccount();
-      close();
+      requestClose();
     });
-  }, [refreshAccount, close]);
+  }, [refreshAccount, requestClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -48,7 +53,7 @@ export function LoginDialog(): JSX.Element | null {
     return () => window.clearTimeout(timer);
   }, [countdown]);
 
-  if (!open) return null;
+  if (!visible) return null;
 
   const sendCode = async (): Promise<void> => {
     setBusy(true);
@@ -81,7 +86,7 @@ export function LoginDialog(): JSX.Element | null {
         await refreshAccount();
         setPhone('');
         setCode('');
-        close();
+        requestClose();
       } else if (res.code === 2046) {
         setMfa(true);
         // 关键：MFA 上下文绑定触发验证时的验证码/sms_code_key，
@@ -105,7 +110,7 @@ export function LoginDialog(): JSX.Element | null {
         await refreshAccount();
         setPhone('');
         setCode('');
-        close();
+        requestClose();
       }
     } catch (err) {
       setNote(`验证失败：${(err as Error).message}`);
@@ -115,8 +120,16 @@ export function LoginDialog(): JSX.Element | null {
   };
 
   return (
-    <div className="dialog-mask" role="presentation" onClick={close}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="登录" onClick={(e) => e.stopPropagation()}>
+    <div className="dialog-mask" role="presentation" data-closing={closing} onClick={requestClose}>
+      <div
+        className="dialog"
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="登录"
+        data-closing={closing}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="dialog__head">
           <h2 className="dialog__title">手机号登录</h2>
           <button
@@ -126,7 +139,7 @@ export function LoginDialog(): JSX.Element | null {
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              close();
+              requestClose();
             }}
             aria-label="关闭"
           >

@@ -127,34 +127,91 @@ input:focus-visible {
   box-shadow: var(--glow-ember);
 }
 
+/* ---------- 液态玻璃：真实边缘折射 ---------- */
+.liquid-defs {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 /* ---------- 底部玻璃胶囊导航 ---------- */
 .dock {
   position: fixed;
   left: 50%;
-  bottom: 18px;
+  bottom: 20px;
   z-index: var(--z-dock);
   translate: -50% 0;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px;
+  padding: 7px 8px;
+  border-radius: 30px;
+  background:
+    radial-gradient(130px 70px at var(--dock-mx, 50%) var(--dock-my, 50%), rgba(255, 255, 255, 0.13), transparent 72%),
+    radial-gradient(150px 80px at var(--dock-x, 50%) 50%, color-mix(in srgb, var(--ember) 14%, transparent), transparent 74%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0.09) 68%, rgba(255, 255, 255, 0.03)),
+    var(--glass-bg-strong);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow:
+    0 24px 60px -24px rgba(0, 0, 0, 0.55),
+    0 2px 10px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    inset 2px 0 0 rgba(255, 140, 100, 0.1),
+    inset -2px 0 0 rgba(110, 180, 255, 0.1);
+  backdrop-filter: var(--liquid-filter, blur(30px) saturate(1.8));
+  -webkit-backdrop-filter: var(--liquid-filter, blur(30px) saturate(1.8));
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.25s var(--ease-out);
+}
+
+/* 玻璃内侧的一层斜面高光：不是整块磨砂，而是让边缘有“厚度” */
+.dock::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background:
+    radial-gradient(120px 64px at var(--dock-mx, 50%) var(--dock-my, 50%), rgba(255, 255, 255, 0.18), transparent 70%),
+    linear-gradient(115deg, rgba(255, 255, 255, 0.45), transparent 24%, transparent 68%, rgba(255, 255, 255, 0.15)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 32%, transparent 82%, rgba(255, 255, 255, 0.04));
+  background-repeat: no-repeat;
+  opacity: 0.5;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* 一道很慢的水光沿 Dock 上沿流过，只让玻璃“活”一点，不抢内容 */
+.dock::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 1px;
+  height: 1px;
+  z-index: 4;
   border-radius: var(--r-chip);
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-highlight), var(--glass-shadow-lift);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  background: linear-gradient(90deg, transparent 4%, rgba(255, 255, 255, 0.34) 38%, rgba(255, 255, 255, 0.08) 58%, transparent 94%);
+  opacity: 0.72;
+  pointer-events: none;
 }
 
 .dock__item {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 9px 14px;
+  padding: 9px 13px;
   border: 0;
-  border-radius: var(--r-chip);
+  border-radius: 18px;
   background: transparent;
   color: var(--text-3);
   font: inherit;
@@ -169,19 +226,37 @@ input:focus-visible {
 /* 液态 tab：选中胶囊由 Dock.tsx 按按钮实测位置绘制，滑动 + 轻微回弹。 */
 .dock__indicator {
   position: absolute;
-  z-index: 0;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: 0;
+  height: 0;
   border-radius: 18px;
-  background: var(--accent-grad);
+  background:
+    radial-gradient(100% 150% at 30% 0%, rgba(255, 255, 255, 0.5), transparent 54%),
+    linear-gradient(180deg, color-mix(in srgb, var(--ember) 78%, transparent), color-mix(in srgb, var(--ember) 92%, transparent));
+  border: 1px solid rgba(255, 255, 255, 0.36);
   box-shadow:
-    0 12px 26px -12px color-mix(in srgb, var(--ember) 85%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.5);
-  transition:
-    left 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
-    top 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
-    width 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
-    height 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity var(--dur-base) var(--ease-out);
+    0 10px 26px -20px color-mix(in srgb, var(--ember) 64%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+  isolation: isolate;
+  transform-origin: 50% 50%;
+  will-change: transform, width, height;
   pointer-events: none;
+}
+
+/* 胶囊内部一层静态的液面反光，不再自己来回扫 */
+.dock__indicator::before {
+  content: '';
+  position: absolute;
+  inset: -55% -24%;
+  z-index: 0;
+  background:
+    radial-gradient(42% 64% at 34% 50%, rgba(255, 255, 255, 0.4), transparent 66%),
+    linear-gradient(180deg, transparent 58%, rgba(0, 0, 0, 0.12));
+  mix-blend-mode: screen;
 }
 
 .dock__item span {
@@ -206,63 +281,20 @@ input:focus-visible {
   transform: scale(0.96);
 }
 
-/* 华为风透明玻璃：更厚的磨砂 + 边缘高光 + 顶部反光 */
-.dock {
-  bottom: 20px;
-  padding: 7px;
-  border-radius: 24px;
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.06) 42%, rgba(255, 255, 255, 0.16)),
-    var(--glass-bg-strong);
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow:
-    0 24px 60px -24px rgba(0, 0, 0, 0.55),
-    0 2px 10px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.62),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(30px) saturate(1.8);
-  -webkit-backdrop-filter: blur(30px) saturate(1.8);
-  overflow: hidden;
-}
-
-.dock::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    115deg,
-    rgba(255, 255, 255, 0.5),
-    transparent 26%,
-    transparent 68%,
-    rgba(255, 255, 255, 0.16)
-  );
-  opacity: 0.5;
-  mix-blend-mode: screen;
-}
-
 :root[data-theme='light'] .dock {
-  border-color: rgba(255, 255, 255, 0.72);
+  border-color: rgba(255, 255, 255, 0.78);
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.28) 45%, rgba(255, 250, 244, 0.5)),
-    var(--glass-bg-strong);
+    radial-gradient(130px 70px at var(--dock-mx, 50%) var(--dock-my, 50%), rgba(255, 255, 255, 0.18), transparent 72%),
+    radial-gradient(150px 80px at var(--dock-x, 50%) 50%, color-mix(in srgb, var(--ember) 12%, transparent), transparent 74%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.10) 42%, rgba(255, 250, 244, 0.14)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.08));
   box-shadow:
     0 24px 56px -26px rgba(90, 55, 35, 0.38),
     0 2px 10px rgba(90, 55, 35, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.4);
-}
-
-.dock__item {
-  position: relative;
-  z-index: 1;
-  border-radius: 18px;
-  padding: 9px 13px;
-}
-
-.dock__item[data-active='true'] {
-  background: transparent;
-  box-shadow: none;
+    inset 0 -1px 0 rgba(255, 255, 255, 0.4),
+    inset 2px 0 0 rgba(255, 140, 100, 0.08),
+    inset -2px 0 0 rgba(110, 180, 255, 0.08);
 }
 
 .topbar__glyph {
@@ -288,19 +320,83 @@ input:focus-visible {
 
 /* ---------- 顶栏 ---------- */
 .topbar {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
   z-index: var(--z-topbar);
   display: flex;
   align-items: center;
   gap: var(--s-3);
   height: var(--topbar-h);
   padding: 0 var(--page-pad);
-  background: linear-gradient(180deg, rgba(10, 9, 8, 0.72), rgba(10, 9, 8, 0));
+  border-radius: 0 0 22px 22px;
+  background:
+    radial-gradient(200px 130px at var(--topbar-mx, 50%) var(--topbar-my, 50%), rgba(255, 255, 255, 0.14), transparent 70%),
+    radial-gradient(54% 120% at 20% 0%, rgba(255, 255, 255, 0.12), transparent 64%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-base) 44%, transparent), color-mix(in srgb, var(--bg-base) 20%, transparent) 72%, color-mix(in srgb, var(--bg-base) 10%, transparent));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top: 0;
+  box-shadow:
+    0 18px 44px -30px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: var(--liquid-filter, blur(26px) saturate(1.78));
+  -webkit-backdrop-filter: var(--liquid-filter, blur(26px) saturate(1.78));
+  isolation: isolate;
+}
+
+/* 玻璃表面只响应鼠标的柔光，不自己横向扫动。 */
+.topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background:
+    radial-gradient(180px 70px at var(--topbar-mx, 20%) var(--topbar-my, 0%), rgba(255, 255, 255, 0.16), transparent 72%),
+    linear-gradient(104deg, transparent 6%, rgba(255, 255, 255, 0.12) 30%, transparent 54%, rgba(255, 255, 255, 0.05) 78%, transparent 94%);
+  background-repeat: no-repeat;
+  opacity: 0.46;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* 底沿的一道细水光，沿圆角内向流动 */
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 1px;
+  z-index: 4;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24) 36%, rgba(255, 255, 255, 0.06) 62%, transparent);
+  opacity: 0.58;
+  pointer-events: none;
+}
+
+.topbar > *:not(.liquid-defs) {
+  position: relative;
+  z-index: 3;
 }
 
 :root[data-theme='light'] .topbar {
-  background: linear-gradient(180deg, rgba(244, 236, 226, 0.86), rgba(244, 236, 226, 0));
+  background:
+    radial-gradient(200px 130px at var(--topbar-mx, 50%) var(--topbar-my, 50%), rgba(255, 255, 255, 0.2), transparent 70%),
+    radial-gradient(54% 120% at 20% 0%, rgba(255, 255, 255, 0.44), transparent 64%),
+    linear-gradient(180deg, rgba(249, 248, 245, 0.44), rgba(249, 248, 245, 0.18) 72%, rgba(249, 248, 245, 0.1));
+  border-color: rgba(255, 255, 255, 0.58);
+  box-shadow:
+    0 18px 40px -30px rgba(90, 55, 35, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.3);
+}
+
+:root[data-theme='light'] .topbar::after {
+  opacity: 0.28;
 }
 
 .search {
@@ -359,10 +455,14 @@ input:focus-visible {
 
 .page__head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--s-4);
   margin-bottom: var(--s-5);
+}
+
+.page__head > :first-child {
+  min-width: 0;
 }
 
 .page__title {
@@ -374,7 +474,7 @@ input:focus-visible {
 }
 
 .page__sub {
-  margin: 6px 0 0;
+  margin: var(--s-1) 0 0;
   color: var(--text-2);
   font-size: var(--fs-body);
 }
@@ -454,16 +554,4 @@ input:focus-visible {
 .topbar .win-controls,
 .topbar .brand img {
   -webkit-app-region: no-drag;
-}
-/* 顶部：华为风透明玻璃遮罩 */
-.topbar {
-  background: linear-gradient(180deg, rgba(10, 9, 8, 0.52), rgba(10, 9, 8, 0.14) 72%, transparent);
-  backdrop-filter: blur(26px) saturate(1.7);
-  -webkit-backdrop-filter: blur(26px) saturate(1.7);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-:root[data-theme='light'] .topbar {
-  background: linear-gradient(180deg, rgba(248, 242, 234, 0.7), rgba(248, 242, 234, 0.22) 72%, transparent);
-  border-bottom-color: rgba(90, 55, 35, 0.06);
 }

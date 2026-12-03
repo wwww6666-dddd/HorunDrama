@@ -12,6 +12,7 @@ import { useDanmaku } from '../hooks/useDanmaku.ts';
 import { readDanmakuPrefs, writeDanmakuPrefs, type DanmakuPrefs } from '../settings/danmaku.ts';
 import { readPlaybackRate, writePlaybackRate } from '../settings/playback.ts';
 import { IconBack, IconDownload, IconInfo } from '../ui/icons.tsx';
+import { pointOf } from '../ui/overlay.ts';
 
 interface PlayPrefs {
   autoPlayNext: boolean;
@@ -1114,7 +1115,7 @@ export function Play({ route }: { route: PlayRoute }): JSX.Element {
           </span>
           <em>收藏</em>
         </button>
-        <button className="play__rail-btn" onClick={openShare} title="分享续播">
+        <button className="play__rail-btn" onClick={(event) => openShare(pointOf(event))} title="分享续播">
           <span className="play__rail-icon">↗</span>
           <em>分享</em>
         </button>
