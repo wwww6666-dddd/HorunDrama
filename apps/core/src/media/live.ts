@@ -14,6 +14,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type http from 'node:http';
 import { findFfmpeg } from './transcode.ts';
+import { BVC2_ONLY_CODE, BVC2_ONLY_MESSAGE, isUnplayableCodec } from '../sources/playback.ts';
 import type { StreamChoice } from '../sources/playback.ts';
 import { createLogger } from '../util/log.ts';
 
@@ -27,6 +28,15 @@ const FRAG_FLAGS = 'frag_keyframe+empty_moov+default_base_moof';
  * 客户端断开时杀掉 ffmpeg，避免泄漏。
  */
 export function streamLiveMp4(stream: StreamChoice, res: http.ServerResponse): void {
+  // 二次拦截：VVC 流不起 ffmpeg，直接回带 code 的 502，不把 ffmpeg 日志甩给用户
+  if (isUnplayableCodec(stream.codec)) {
+    res.writeHead(502, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    res.end(JSON.stringify({ ok: false, code: BVC2_ONLY_CODE, message: BVC2_ONLY_MESSAGE }));
+    return;
+  }
   const ffmpeg = findFfmpeg();
   const args: string[] = ['-hide_banner', '-loglevel', 'error'];
   if (stream.protected && stream.decryptionKey !== '') {

@@ -11,8 +11,11 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { StreamChoice } from '../sources/playback.ts';
+import { Bvc2OnlyError, isUnplayableCodec } from '../sources/playback.ts';
 import { mediaDir, type EnhanceLevel } from '../store/settings.ts';
 import { createLogger } from '../util/log.ts';
+import { supportsVvc } from './ffmpeg-capability.ts';
+import { normalizeVvcFile, isVvcCodec } from './vvc-normalize.ts';
 
 const log = createLogger('transcode');
 
@@ -337,6 +340,94 @@ export function mp4DurationSec(file: string): number {
 }
 
 /**
+ * 读 mp4 视频轨的真实编码 fourcc。
+ *
+ * 为什么需要：SDK 兜底只有业务字段 `stream.codec`（缺字段时上层默认 bytevc1），
+ * 不能当唯一判据；下载完直接看容器的样本条目最稳。加密原件是
+ * `stsd → encv → sinf/frma`，真正的编码在 frma 里（bvc2 / hvc1 / avc1…）。
+ * 解析不出来返回 ''：调用方按「未知」处理，不误杀正常文件。
+ */
+export function mp4VideoCodec(file: string): string {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const total = fs.fstatSync(fd).size;
+      const readAt = (offset: number, length: number): Buffer => {
+        const buf = Buffer.alloc(length);
+        const n = fs.readSync(fd, buf, 0, length, offset);
+        return n === length ? buf : buf.subarray(0, n);
+      };
+      const boxAt = (offset: number): { type: string; size: number; header: number } | null => {
+        if (offset + 8 > total) return null;
+        const head = readAt(offset, 16);
+        if (head.length < 8) return null;
+        let boxSize = head.readUInt32BE(0);
+        let header = 8;
+        if (boxSize === 1) {
+          if (head.length < 16) return null;
+          boxSize = Number(head.readBigUInt64BE(8));
+          header = 16;
+        } else if (boxSize === 0) {
+          boxSize = total - offset;
+        }
+        if (boxSize < header || offset + boxSize > total) return null;
+        return { type: head.toString('latin1', 4, 8), size: boxSize, header };
+      };
+      // 顶层找 moov：faststart 在前，App 源原件常把 moov 放在尾部
+      let offset = 0;
+      let moov = -1;
+      for (let guard = 0; guard < 64 && offset < total; guard += 1) {
+        const box = boxAt(offset);
+        if (box === null) return '';
+        if (box.type === 'moov') {
+          moov = offset;
+          break;
+        }
+        offset += box.size;
+      }
+      if (moov < 0) return '';
+      // moov → trak → mdia → minf → stbl → stsd：按容器头逐层下钻
+      let cursor = moov;
+      for (const want of ['trak', 'mdia', 'minf', 'stbl', 'stsd']) {
+        const parent = boxAt(cursor);
+        if (parent === null) return '';
+        let child = cursor + parent.header;
+        let found = -1;
+        for (let guard = 0; guard < 64 && child < cursor + parent.size; guard += 1) {
+          const box = boxAt(child);
+          if (box === null) return '';
+          if (box.type === want) {
+            found = child;
+            break;
+          }
+          child += box.size;
+        }
+        if (found < 0) return '';
+        cursor = found;
+      }
+      const stsd = boxAt(cursor);
+      if (stsd === null) return '';
+      // stsd 内部：version/flags(4) + entry_count(4) + 第一条 entry(size 4 + fourcc 4)
+      const head = readAt(cursor + stsd.header, 16);
+      if (head.length < 16) return '';
+      const entrySize = head.readUInt32BE(8);
+      let fourcc = head.toString('latin1', 12, 16);
+      if (fourcc === 'encv' || fourcc === 'enca') {
+        const entry = readAt(cursor + stsd.header + 8, Math.min(entrySize, 4096));
+        const idx = entry.indexOf('frma');
+        if (idx < 0 || idx + 8 > entry.length) return '';
+        fourcc = entry.toString('latin1', idx + 4, idx + 8);
+      }
+      return fourcc.toLowerCase();
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+}
+
+/**
  * mp4 结构是否可信：走一遍顶层 box，要求 moov 只有一个、mdat 存在、每个 box
  * 的边界都落在文件内。
  *
@@ -445,6 +536,16 @@ function runFfmpeg(
 }
 
 /**
+ * ffmpeg 的「Decoder (codec none) not found」= 视频样本条目本机解不了。
+ * 现在只有 ByteVC2（H.266/VVC）会走到这里：换成人话，别把整段 stderr 甩给用户。
+ */
+function ffmpegErrorToUser(err: unknown): unknown {
+  const message = (err as Error | null)?.message ?? '';
+  if (/Decoder \(codec none\)|\bcodec none\b|Video: none/i.test(message)) return new Bvc2OnlyError();
+  return err;
+}
+
+/**
  * 转一集：返回可播放文件路径。
  * 同一集并发进来由上层 job 层做单飞；这里再加一道保险：同一份产物只许一个
  * ffmpeg 写（并发写同一个 .part.mp4 会产出结构损坏的 mp4）。
@@ -457,6 +558,11 @@ export async function transcodeEpisode(
   /** 客户端能硬解 HEVC：源是 HEVC 时直接解密+搬运，不重编码 */
   allowHevcCopy = false,
 ): Promise<string> {
+  // 闸门：VVC（bytevc2/vvc/h266）只有本机 ffmpeg 带 VVC 解码器才放行；
+  // 探测结果进程内缓存，不支持时整体退回 BVC2_ONLY 兜底
+  const vvcSupported = await supportsVvc();
+  if (isUnplayableCodec(stream.codec) && !vvcSupported) throw new Bvc2OnlyError();
+
   const hevcCopy =
     allowHevcCopy && enhance === 'off' && /^(hevc|hvc1|hev1|bytevc1|h\.265)$/i.test(stream.codec.trim());
   const outPath = mediaPathFor(stream.episodeId, stream.definition, enhance, hevcCopy);
@@ -482,6 +588,8 @@ export async function transcodeEpisode(
 
   // 中间文件跟着产物名走：同一集不同档位同时转也不会互删
   const encPath = path.join(mediaDir(), `${path.basename(outPath)}.enc.mp4`);
+  // VVC 归一化后的明文路径；非 VVC 与加密原件同路径（清理时多删一次无副作用）
+  let plainPath = encPath;
   // 先写 .part.mp4 再改名：ffmpeg 靠扩展名猜封装格式，必须保留 .mp4 后缀；
   // 中断时也不会留下一个"看起来有效"的半截 mp4 污染缓存
   const tmpOut = `${outPath}.part.mp4`;
@@ -498,25 +606,65 @@ export async function transcodeEpisode(
       stream.url,
       encPath,
       (p) => {
-        onProgress({ progress: p * 0.45, message: `下载 ${Math.round(p * 100)}%` });
+        onProgress({ progress: p * 0.4, message: `下载 ${Math.round(p * 100)}%` });
       },
       signal,
     );
 
     const ffmpeg = findFfmpeg();
+    // 真实编码兜底：SDK 兜底的 codec 字段可能缺失/不准（上层缺省按 bytevc1），
+    // 只看业务字段会漏；下载完先看样本条目，确认内置 ffmpeg 解得了再转。
+    const realCodec = mp4VideoCodec(encPath);
+    const vvc = isVvcCodec(stream.codec) || isVvcCodec(realCodec);
+    if (vvc) {
+      if (!vvcSupported) {
+        log.warn(`原件真实编码 ${realCodec}（上游标 ${stream.codec}），本机 ffmpeg 不支持 VVC ${stream.episodeId}`);
+        throw new Bvc2OnlyError();
+      }
+    } else if (isUnplayableCodec(realCodec)) {
+      log.warn(`原件真实编码 ${realCodec}（上游标 ${stream.codec}），不转码 ${stream.episodeId}`);
+      throw new Bvc2OnlyError();
+    }
+
+    // VVC：先在 core 侧解密 / 减壳 / 归一化成标准 VVC 明文，再交 ffmpeg 重编码；
+    // 任一阶段失败都退回 BVC2_ONLY，不把 ffmpeg 日志甩给用户。
+    if (vvc) {
+      onProgress({ progress: 0.4, message: '归一化 VVC 片源' });
+      plainPath = encPath.replace(/\.enc\.mp4$/, '.plain.mp4');
+      const norm = await normalizeVvcFile(encPath, plainPath, stream.decryptionKey);
+      if (!norm.ok) {
+        log.warn(`VVC 归一化失败 ${stream.episodeId}：reason=${norm.reason ?? 'unknown'}`);
+        throw new Bvc2OnlyError();
+      }
+    }
+
     const crf = enhance === 'off' ? '23' : '21';
     const vf = enhance === 'off' ? [] : ['-vf', ENHANCE_FILTERS[enhance]];
     // 源本来就是 H.264（且没要求画质增强）→ 只解密 + 重封装，不重编码：
-    // 一集 720p 从 6.7s 降到 1.4s，而且画质零损失。
-    const remux = enhance === 'off' && (canRemux(stream.codec) || hevcCopy);
+    // 一集 720p 从 6.7s 降到 1.4s，而且画质零损失。VVC 永远不 remux/copy。
+    const remux = !vvc && enhance === 'off' && (canRemux(stream.codec) || hevcCopy);
 
     const buildArgs = (encoder: EncoderSpec): string[] => {
       const args: string[] = ['-y'];
-      if (stream.protected && stream.decryptionKey !== '') {
+      // VVC 归一化后是明文：不再 push -decryption_key；普通 H.264/HEVC 仍走 ffmpeg 解密
+      if (!vvc && stream.protected && stream.decryptionKey !== '') {
         args.push('-decryption_key', stream.decryptionKey);
       }
       if (remux) {
         args.push('-i', encPath, '-c', 'copy', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', tmpOut);
+        return args;
+      }
+      if (vvc) {
+        // VVC 一律 libx264 重编码；实测新版 ffmpeg 解 VVC 不需要 -strict -2
+        args.push(
+          '-i',
+          plainPath,
+          ...vf,
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac', '-b:a', '96k',
+          '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats',
+          tmpOut,
+        );
         return args;
       }
       args.push(
@@ -541,7 +689,8 @@ export async function transcodeEpisode(
     if (enhance !== 'off') log.info(`画质增强=${enhance} 滤镜=${ENHANCE_FILTERS[enhance]}`);
 
     onProgress({ progress: 0.45, message: remux ? '解密封装中' : '转码中' });
-    let encoder = await detectEncoder();
+    // VVC 输出固定 libx264，不走硬件编码器探测/回退
+    let encoder = vvc ? NATIVE_ENCODER : await detectEncoder();
     const runEncode = async (spec: EncoderSpec): Promise<void> => {
       await runFfmpeg(
         ffmpeg,
@@ -557,17 +706,21 @@ export async function transcodeEpisode(
       await runEncode(encoder);
     } catch (err) {
       // 硬件编码器可能"查得到但跑不动"（驱动/会话占用），退回 libx264 再来一次
-      if (remux || encoder.name === NATIVE_ENCODER.name || signal?.aborted === true) throw err;
+      if (remux || encoder.name === NATIVE_ENCODER.name || signal?.aborted === true) throw ffmpegErrorToUser(err);
       log.warn(`${encoder.name} 编码失败，退回 libx264：${(err as Error).message.slice(0, 200)}`);
       encoder = NATIVE_ENCODER;
       encoderPromise = Promise.resolve(NATIVE_ENCODER);
       await fsp.rm(tmpOut, { force: true }).catch(() => undefined);
-      await runEncode(NATIVE_ENCODER);
+      try {
+        await runEncode(NATIVE_ENCODER);
+      } catch (err2) {
+        throw ffmpegErrorToUser(err2);
+      }
     }
 
     // 产物时长校验：源和被掐断的下载都可能让 ffmpeg 只解出前几秒。
     // 这里比对两者的 mvhd 时长，差得太多就判失败（不留坏缓存，下次重下重转）。
-    const srcDur = mp4DurationSec(encPath);
+    const srcDur = mp4DurationSec(vvc ? plainPath : encPath);
     const outDur = mp4DurationSec(tmpOut);
     if (outDur < 3 || (srcDur > 5 && outDur < srcDur - 3)) {
       await fsp.rm(tmpOut, { force: true }).catch(() => undefined);
@@ -590,6 +743,7 @@ export async function transcodeEpisode(
     WRITING.delete(outPath);
     release();
     void fsp.rm(encPath, { force: true }).catch(() => undefined);
+    void fsp.rm(plainPath, { force: true }).catch(() => undefined);
     void fsp.rm(tmpOut, { force: true }).catch(() => undefined);
   }
 }

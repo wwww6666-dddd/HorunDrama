@@ -10,9 +10,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { resolveEpisodeStream, type StreamChoice } from '../sources/playback.ts';
+import { resolveEpisodeStream, isUnplayableCodec, type StreamChoice } from '../sources/playback.ts';
 import { resolveWebStream } from '../sources/webplay.ts';
 import { transcodeEpisode } from './transcode.ts';
+import { supportsVvc } from './ffmpeg-capability.ts';
 import { getSettings } from '../store/settings.ts';
 import { safeName } from './safe-name.ts';
 import { downloadFileStem, seriesFolderName, splitSeriesTitle } from './series-name.ts';
@@ -191,6 +192,12 @@ async function run(row: DownloadRow): Promise<void> {
       stream = await resolveEpisodeStream(row.episodeId, getSettings().defaultQuality, 1);
     } catch (err) {
       log.info(`App 源取流失败，下载改用官网直连 ${row.episodeId}：${(err as Error).message}`);
+    }
+    // 二次拦截：本机 ffmpeg 解不了 VVC 时，不进转码管线，退官网 360p 直连；
+    // 支持 VVC 则保留流，继续走 transcodeEpisode（core 侧归一化后重编码）
+    if (stream !== null && isUnplayableCodec(stream.codec) && !(await supportsVvc())) {
+      log.info(`本集只有 ByteVC2（H.266/VVC）片源，下载改用官网直连 ${row.episodeId}`);
+      stream = null;
     }
 
     if (stream === null) {

@@ -18,7 +18,13 @@
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { resolveEpisodeStream, type StreamChoice } from '../sources/playback.ts';
+import {
+  resolveEpisodeStream,
+  Bvc2OnlyError,
+  isUnplayableCodec,
+  isBvc2OnlyError,
+  type StreamChoice,
+} from '../sources/playback.ts';
 import { resolveWebStream } from '../sources/webplay.ts';
 import {
   existingMedia,
@@ -27,6 +33,8 @@ import {
   pruneMediaCache,
   transcodeEpisode,
 } from './transcode.ts';
+import { supportsVvc } from './ffmpeg-capability.ts';
+import { isVvcCodec } from './vvc-normalize.ts';
 import { getSettings, mediaCacheLimitBytes, type EnhanceLevel } from '../store/settings.ts';
 import { createLogger } from '../util/log.ts';
 
@@ -233,6 +241,8 @@ async function startAppJobInner(
   try {
     const stream = await resolveEpisodeStream(episodeId, quality, 1);
     if (stream === null) throw new Error('上游暂时取不到这一集的播放地址');
+    // 二次拦截：取流层已过滤，这里再挡一道；本机 ffmpeg 不支持 VVC 时绝不让 VVC 流进转码任务
+    if (isUnplayableCodec(stream.codec) && !(await supportsVvc())) throw new Bvc2OnlyError();
 
     const cached = existingMedia(episodeId, stream.definition, enhance, allowHevc);
     const job = newJob({
@@ -324,10 +334,16 @@ async function runTranscode(
     job.message = '就绪';
     void pruneMediaCache(mediaCacheLimitBytes());
   } catch (err) {
-    job.state = 'failed';
-    job.error = (err as Error).message;
-    job.message = '转码失败';
-    log.warn(`转码失败 ${stream.episodeId}: ${job.error}`);
+    if (isBvc2OnlyError(err)) {
+      // BVC2-only / 归一化失败：不甩 ffmpeg 日志，也不留 failed job，从任务表移除
+      log.warn(`不可播放片源 ${stream.episodeId}: ${(err as Error).message}`);
+      JOBS.delete(job.id);
+    } else {
+      job.state = 'failed';
+      job.error = (err as Error).message;
+      job.message = '转码失败';
+      log.warn(`转码失败 ${stream.episodeId}: ${job.error}`);
+    }
   } finally {
     releaseTranscode();
     INFLIGHT.delete(key);
@@ -455,18 +471,30 @@ export async function startEpisode(episodeId: string, quality = 'auto', options:
   // 2.5) 官网直连也拿不到：退"秒开流"（fMP4 管道）。
   // 它没有完整时长、不能拖进度，所以只放在兜底位置，不再作为首选。
   if (isHd(want) && allowUpgrade && allowHevc && allowLive) {
-    const live = readyLiveJob(episodeId, want, want, 0);
-    live.upgradeQuality = want;
-    void startUpgrade(episodeId, want, true).then((hd) => {
-      if (hd !== null) live.upgradeJobId = hd.id;
-    });
-    return live;
+    let liveStream: StreamChoice | null = null;
+    try {
+      liveStream = await resolveEpisodeStream(episodeId, want, 1);
+    } catch (err) {
+      // VVC-only 不起 live 管道：按 code 抛给慢路径统一报错
+      if (isBvc2OnlyError(err)) throw err;
+    }
+    // VVC 不能 -c copy 走 live 管道：跳过秒开流，落到下面的文件转码路径
+    if (liveStream !== null && !isVvcCodec(liveStream.codec)) {
+      const live = readyLiveJob(episodeId, want, want, 0);
+      live.upgradeQuality = want;
+      void startUpgrade(episodeId, want, true).then((hd) => {
+        if (hd !== null) live.upgradeJobId = hd.id;
+      });
+      return live;
+    }
   }
 
   // 3) 慢路径：App 源 + 转码（会等一段时间，但有 720p/1080p）
   try {
     return await startAppJob(episodeId, isHd(want) ? want : 'auto', false, allowHevc);
   } catch (err) {
+    // BVC2-only 按 code 向上抛，不裹进笼统的限流文案，前端/任务层按 code 判断
+    if (isBvc2OnlyError(err)) throw err;
     throw new Error(`上游暂时没有可播放的清晰度（可能被限流），请稍后再试：${(err as Error).message}`);
   }
 }

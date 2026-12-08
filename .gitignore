@@ -38,3 +38,7 @@ Thumbs.db
 # 日志
 *.log
 npm-debug.log*
+
+# 打包用大体积二进制（只留本地）
+apps/desktop/resources/ffmpeg/
+apps/desktop/resources/hgsigner/

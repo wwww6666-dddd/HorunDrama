@@ -17,6 +17,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createLogger } from '../util/log.ts';
+import { supportsVvc } from '../media/ffmpeg-capability.ts';
 import type { StreamChoice } from './playback.ts';
 
 const log = createLogger('appplay');
@@ -123,7 +124,9 @@ export async function resolveAppStream(
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastFetchAt = Date.now();
     try {
-      const stream = await fetchOnce(episodeId, quality);
+      // 能力探测进程内缓存：支持 VVC 时才让上游返回 ByteVC2 档（文件转码用）
+      const allowBvc2 = await supportsVvc();
+      const stream = await fetchOnce(episodeId, quality, allowBvc2);
       if (stream !== null) {
         emptyStreak = 0;
         breakerMs = 2 * 60_000;
@@ -151,9 +154,13 @@ export async function resolveAppStream(
   return run;
 }
 
-async function fetchOnce(episodeId: string, quality: string): Promise<StreamChoice | null> {
+async function fetchOnce(
+  episodeId: string,
+  quality: string,
+  allowBvc2: boolean,
+): Promise<StreamChoice | null> {
   const { appSource: source, spade: spadeMod } = loadModules();
-  const out = await source.fetch(episodeId, quality, {});
+  const out = await source.fetch(episodeId, quality, { allowBvc2: allowBvc2 ? true : undefined });
   if (out.url === '') return null;
   const key = out.encrypt ? spadeMod.spadeToKey(out.spadeA) : { key: null, flag: 0 };
   if (out.encrypt && (key.key === null || !/^[0-9a-f]{32}$/.test(key.key))) {
